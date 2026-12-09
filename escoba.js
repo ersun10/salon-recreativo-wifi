@@ -200,20 +200,31 @@ class EscobaRoom {
       this.hostId = this.order[0];
       this.pushEvent(`${this.nameOf(this.hostId)} pasa a ser anfitrión`);
     }
-    this.pushEvent(`${name} sale de la sala`);
-    if (this.status === 'playing') {
-      if (this.order.length < MIN_PLAYERS) {
-        this.status = 'finished';
-        this.winnerIds = this.order.slice();
-        this.turnId = null;
-        this.report = { void: true, rows: [], text: `${name} sale y se acaba la partida` };
-      } else {
-        this.turnId = null;
-        this.status = 'scoring';
-        this.report = { void: true, rows: [], text: `${name} sale de la sala. Esta mano no cuenta.` };
-      }
-    } else if (wasTurn) {
+    const stake = this.stake || 10;
+    const live = this.status === 'playing' || this.status === 'scoring';
+    if (live && this.order.length < MIN_PLAYERS) {
+      this.status = 'finished';
+      this.winnerIds = this.order.slice();
       this.turnId = null;
+      const who = this.winnerIds.map((id) => this.nameOf(id)).join(' y ');
+      const text = who && this.pot > 0
+        ? `${name} se va. ${who} se lleva el bote de ${this.pot} monedas.`
+        : `${name} se va y se acaba la partida.`;
+      this.report = { void: true, rows: [], text };
+      this.pushEvent(text);
+    } else if (this.status === 'playing') {
+      this.turnId = null;
+      this.status = 'scoring';
+      const pairsNote = this.pairs && this.order.length !== 4 ? ' Se deja de jugar por parejas.' : '';
+      const text = `${name} se va y deja sus ${stake} monedas en la mesa. Esta mano no cuenta.${pairsNote} El bote sigue en ${this.pot}.`;
+      this.report = { void: true, rows: [], text };
+      this.pushEvent(text);
+    } else if (live && this.pot > 0) {
+      if (wasTurn) this.turnId = null;
+      this.pushEvent(`${name} se va y deja su apuesta. El bote sigue en ${this.pot} monedas.`);
+    } else {
+      if (wasTurn) this.turnId = null;
+      this.pushEvent(`${name} sale de la sala`);
     }
     if (this.pairs && this.order.length !== 4) this.pairs = false;
     return { refund: 0, empty: false };
@@ -443,7 +454,8 @@ class EscobaRoom {
       && second.cards.length === best.cards.length;
     if (tied) {
       this.status = 'scoring';
-      this.pushEvent(`Empate a ${this.scores[best.ids[0]]}. Se juega otra mano`);
+      const potNote = this.pot > 0 ? ` El bote de ${this.pot} sigue en la mesa.` : '';
+      this.pushEvent(`Empate a ${this.scores[best.ids[0]]}. Se juega otra mano.${potNote}`);
       return;
     }
     this.status = 'finished';
@@ -710,6 +722,14 @@ function selfTest() {
   assert(!started.error, started.error || 'empieza');
   assert(cuatro.teams()[0].ids.join() === 'ana,nuria', 'pareja 1: anfitrión y tercero');
   assert(cuatro.teams()[1].ids.join() === 'luis,paco', 'pareja 2: segundo y cuarto');
+
+  const left = new EscobaRoom('SALE', ana);
+  left.admit(luis);
+  left.status = 'playing';
+  left.pot = 20;
+  left.extract('luis');
+  assert(left.status === 'finished' && left.winnerIds[0] === 'ana', 'si se queda uno, gana la escoba');
+  assert(left.events.some((event) => /Ana se lleva el bote de 20/.test(event.text)), 'se dice quién se lleva el bote');
 }
 
 if (require.main === module) {

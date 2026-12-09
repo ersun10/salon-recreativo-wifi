@@ -297,29 +297,37 @@ class ChinchonRoom {
     delete this.hands[playerId];
     delete this.scores[playerId];
     if (this.dealerId === playerId) this.dealerId = this.activeIds()[0] || this.order[0] || null;
-    if (wasTurn) this.turnId = this.activeIds()[0] || null;
     if (this.players.size === 0) return { refund: 0, empty: true };
     if (this.hostId === playerId) {
       this.hostId = this.order[0];
       this.pushEvent(`${this.nameOf(this.hostId)} pasa a ser anfitrión`);
     }
-    this.pushEvent(`${name} sale de la sala`);
-    if (this.status === 'playing' || this.status === 'scoring') {
+    const stake = this.stake || 10;
+    const live = this.status === 'playing' || this.status === 'scoring';
+    if (live) {
       const active = this.activeIds();
       if (active.length < MIN_PLAYERS) {
         this.status = 'finished';
         this.phase = 'over';
         this.turnId = null;
         this.winnerIds = active.slice();
-        this.report = {
-          void: false,
-          chinchon: false,
-          rows: [],
-          text: active.length ? `${name} sale. Gana ${this.nameOf(active[0])}` : `${name} sale y se acaba la partida`,
-        };
+        const who = active.length ? this.nameOf(active[0]) : '';
+        const text = who && this.pot > 0
+          ? `${name} se va. ${who} se lleva el bote de ${this.pot} monedas.`
+          : `${name} se va y se acaba la partida.`;
+        this.report = { void: false, chinchon: false, rows: [], text };
+        this.pushEvent(text);
       } else if (this.status === 'playing') {
-        this.voidHand(`${name} sale de la sala. Esta mano no cuenta.`);
+        this.voidHand(`${name} se va y deja sus ${stake} monedas en la mesa. Esta mano no cuenta. El bote sigue en ${this.pot}.`);
+      } else {
+        if (wasTurn) this.turnId = this.activeIds()[0] || null;
+        this.pushEvent(this.pot > 0
+          ? `${name} se va y deja su apuesta. El bote sigue en ${this.pot} monedas.`
+          : `${name} sale de la sala`);
       }
+    } else {
+      if (wasTurn) this.turnId = this.activeIds()[0] || null;
+      this.pushEvent(`${name} sale de la sala`);
     }
     return { refund: 0, empty: false };
   }

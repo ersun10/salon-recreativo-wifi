@@ -144,6 +144,7 @@ class Room {
     this.bingo = null;
     this.prizes = null;
     this.auto = { on: false, everyMs: 2500 };
+    this.manualMarks = false;
     this.events = [];
     this.signatures = new Set();
     this.seq = 1;
@@ -291,7 +292,10 @@ class Room {
     this.lastBallAt = Date.now();
     this.linea = null;
     this.bingo = null;
-    this.pushEvent('Empieza la partida');
+    for (const player of this.players.values()) {
+      for (const card of player.cards) card.marks = [];
+    }
+    this.pushEvent(this.manualMarks ? 'Empieza la partida. Se tacha a mano' : 'Empieza la partida');
     return { ok: true };
   }
 
@@ -310,6 +314,31 @@ class Room {
     this.status = 'lobby';
     this.auto.on = false;
     this.pushEvent('Nueva partida: a por los cartones');
+    return { ok: true };
+  }
+
+  setManual(playerId, on) {
+    if (!this.canDeal(playerId)) return { error: 'Solo el anfitrión cambia la sala' };
+    if (this.status !== 'lobby') return { error: 'La partida ya ha empezado' };
+    this.manualMarks = !!on;
+    this.pushEvent(this.manualMarks ? 'Cada uno tachará sus números' : 'Los números se tachan solos');
+    return { ok: true };
+  }
+
+  mark(playerId, cardId, n) {
+    if (!this.manualMarks) return { error: 'En esta sala se tachan solos' };
+    if (this.status !== 'playing') return { error: 'Ahora no se tacha' };
+    const player = this.players.get(playerId);
+    if (!player) return { error: 'No estás en la sala' };
+    const card = player.cards.find((item) => item.id === cardId);
+    if (!card) return { error: 'Ese cartón no es tuyo' };
+    const num = Number(n);
+    if (!card.grid.flat().includes(num)) return { error: 'Ese número no está en el cartón' };
+    if (!this.calledSet.has(num)) return { error: 'Ese número no ha salido' };
+    if (!Array.isArray(card.marks)) card.marks = [];
+    const index = card.marks.indexOf(num);
+    if (index >= 0) card.marks.splice(index, 1);
+    else card.marks.push(num);
     return { ok: true };
   }
 
@@ -473,7 +502,6 @@ class Room {
     this.lastBall = n;
     this.lastBallAt = Date.now();
     this.lastDrawAt = this.lastBallAt;
-    this.pushEvent(`Sale el ${n}`);
     const awards = this.called.length === 90 ? this.awardRemaining() : [];
     return { ok: true, ball: n, awards, finished: this.status === 'finished' };
   }
@@ -545,6 +573,7 @@ class Room {
       lastBall: this.lastBall,
       lastBallAt: this.lastBallAt,
       auto: { on: this.auto.on, everyMs: this.auto.everyMs },
+      manualMarks: !!this.manualMarks,
       linea: this.lineaView(),
       bingo: this.bingo
         ? {
@@ -559,6 +588,7 @@ class Room {
       yourCards: (you ? you.cards : []).map((card) => ({
         id: card.id,
         grid: card.grid,
+        marks: Array.isArray(card.marks) ? card.marks.slice() : [],
         ...this.analyze(card),
       })),
       canClaim: { linea: canLinea, bingo: canBingo },
@@ -581,6 +611,7 @@ class Room {
       bingo: this.bingo,
       prizes: this.prizes,
       auto: this.auto,
+      manualMarks: this.manualMarks,
       events: this.events.slice(0, 40),
       seq: this.seq,
       createdAt: this.createdAt,
@@ -610,6 +641,7 @@ class Room {
     room.prizes = data.prizes || null;
     const everyMs = data.auto && [1600, 2500, 4000].includes(data.auto.everyMs) ? data.auto.everyMs : 2500;
     room.auto = { on: !!(data.auto && data.auto.on) && room.status === 'playing', everyMs };
+    room.manualMarks = !!data.manualMarks;
     room.events = Array.isArray(data.events) ? data.events.slice(0, 40) : [];
     room.createdAt = data.createdAt || Date.now();
     room.touched = Date.now();
@@ -624,7 +656,10 @@ class Room {
         const signature = card.signature || signatureOf(card.grid);
         const seq = parseInt(String(card.id || '').replace(/\D/g, ''), 10) || 0;
         if (seq >= maxSeq) maxSeq = seq + 1;
-        cards.push({ id: card.id || `c${maxSeq}`, grid: card.grid, signature });
+        const marks = Array.isArray(card.marks)
+          ? card.marks.filter((n) => Number.isInteger(n) && card.grid.flat().includes(n))
+          : [];
+        cards.push({ id: card.id || `c${maxSeq}`, grid: card.grid, signature, marks });
       }
       room.players.set(raw.id, {
         id: raw.id,
@@ -721,6 +756,19 @@ function selfTest() {
   const copy = Room.fromJSON(JSON.parse(JSON.stringify(room.toJSON())));
   assert(copy && copy.status === 'finished' && copy.bingo && copy.bingo.name === 'Ana', 'la sala se guarda');
   assert(copy.called.length === room.called.length, 'las bolas se guardan');
+
+  const hand = new Room('MANO', { id: 'a', name: 'Ana' });
+  assert(hand.buy('a', 1, () => true).ok, 'cartón para tachar');
+  assert(hand.setManual('a', true).ok && hand.manualMarks, 'se elige tachar a mano');
+  assert(hand.start('a').ok, 'empieza a mano');
+  const marked = hand.players.get('a').cards[0];
+  const number = marked.grid.flat().find((n) => n != null);
+  assert(hand.mark('a', marked.id, number).error, 'no se tacha un número que no ha salido');
+  hand.debugBall(number);
+  assert(hand.mark('a', marked.id, number).ok && marked.marks.includes(number), 'se tacha el número');
+  const keptMarks = Room.fromJSON(JSON.parse(JSON.stringify(hand.toJSON())));
+  assert(keptMarks && keptMarks.manualMarks, 'el modo a mano se guarda');
+  assert(keptMarks.players.get('a').cards[0].marks.includes(number), 'el tachón se guarda');
 }
 
 if (require.main === module) {

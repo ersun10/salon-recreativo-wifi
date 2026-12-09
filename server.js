@@ -10,8 +10,9 @@ const { Server } = require('socket.io');
 const { Room, PRICE, DAILY, MAX_CARDS, MAX_PLAYERS } = require('./game');
 const { EscobaRoom } = require('./escoba');
 const { ChinchonRoom } = require('./chinchon');
+const { FigurasRoom } = require('./figuras');
 
-const PORT = 4200;
+const PORT = Number(process.env.PORT) || 4200;
 const dataDir = path.join(__dirname, 'data');
 const walletFile = path.join(dataDir, 'wallets.json');
 const roomsFile = path.join(dataDir, 'rooms.json');
@@ -144,10 +145,13 @@ function restoreRooms() {
       ? EscobaRoom.fromJSON(item)
       : item && item.game === 'chinchon'
         ? ChinchonRoom.fromJSON(item)
-        : Room.fromJSON(item);
+        : item && item.game === 'figuras'
+          ? FigurasRoom.fromJSON(item)
+          : Room.fromJSON(item);
     if (room) {
       remember(room);
       settleTable(room);
+      syncFiguras(room);
     }
   }
 }
@@ -294,10 +298,82 @@ function syncAuto(room) {
   else clearAuto(room);
 }
 
+const slapTimers = new Map();
+const callTimers = new Map();
+
+function clearFiguras(room) {
+  if (!room) return;
+  const timer = slapTimers.get(room.code);
+  if (timer) clearTimeout(timer);
+  slapTimers.delete(room.code);
+}
+
+function clearFigurasCall(room) {
+  if (!room) return;
+  const pending = callTimers.get(room.code);
+  if (pending) clearTimeout(pending.timer);
+  callTimers.delete(room.code);
+}
+
+function stopFiguras(room) {
+  clearFiguras(room);
+  clearFigurasCall(room);
+}
+
+function armFiguras(room) {
+  clearFiguras(room);
+  if (!room || room.game !== 'figuras' || room.phase !== 'slap' || !room.slap) return;
+  const left = Math.max(0, room.slap.openedAt + (room.slapMs || 5000) - Date.now());
+  const timer = setTimeout(() => {
+    slapTimers.delete(room.code);
+    if (room.phase !== 'slap') return;
+    const result = room.resolveSlap();
+    if (result && result.effect) io.to(room.code).emit('effect', { type: result.effect });
+    settleTable(room);
+    syncFiguras(room);
+    emitRoom(room);
+    emitRoomList();
+    if (room.status === 'playing') saveRoomsSoon();
+    else saveRoomsNow();
+  }, left);
+  slapTimers.set(room.code, timer);
+}
+
+function armFigurasCall(room) {
+  if (!room || !room.callNextAt) return;
+  const prev = callTimers.get(room.code);
+  if (prev && prev.due === room.callNextAt) return;
+  if (prev) clearTimeout(prev.timer);
+  const due = room.callNextAt;
+  const left = Math.max(0, due - Date.now());
+  const timer = setTimeout(() => {
+    const current = callTimers.get(room.code);
+    if (!current || current.timer !== timer) return;
+    callTimers.delete(room.code);
+    if (room.game !== 'figuras' || room.status !== 'playing' || room.phase !== 'gap') return;
+    if (typeof room.stepCall === 'function') room.stepCall();
+    emitRoom(room);
+    saveRoomsSoon();
+  }, left);
+  callTimers.set(room.code, { timer, due });
+}
+
+function syncFiguras(room) {
+  if (!room || room.game !== 'figuras') return;
+  if (room.status === 'playing' && room.phase === 'slap') {
+    clearFigurasCall(room);
+    armFiguras(room);
+    return;
+  }
+  clearFiguras(room);
+  if (room.status === 'playing' && room.phase === 'gap') armFigurasCall(room);
+  else clearFigurasCall(room);
+}
+
 const STAKE = 10;
 
 function isCardGame(room) {
-  return !!room && (room.game === 'escoba' || room.game === 'chinchon');
+  return !!room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras');
 }
 
 function collectStake(room) {
@@ -399,6 +475,7 @@ function leaveRoom(id, socket) {
   if (!result) return null;
   if (result.empty) {
     clearAuto(room);
+    stopFiguras(room);
     rooms.delete(code);
     saveRoomsSoon();
     emitRoomList();
@@ -407,6 +484,7 @@ function leaveRoom(id, socket) {
   settleTable(room);
   emitRoom(room);
   syncAuto(room);
+  syncFiguras(room);
   saveRoomsSoon();
   emitRoomList();
   return { refund: result.refund };
@@ -509,15 +587,19 @@ io.on('connection', (socket) => {
     if (room) {
       const player = room.players.get(id);
       if (player) {
+        const back = player.connected === false;
         player.connected = true;
         player.socketId = socket.id;
         if (name) player.name = name;
         socket.join(room.code);
         room.touched = Date.now();
+        if (back) room.pushEvent(`${player.name} ha vuelto a la partida`);
         emitRoom(room);
         syncAuto(room);
-      }
-    }
+        syncFiguras(room);
+        socket.emit('session', { code: room.code });
+      } else socket.emit('session', { code: null });
+    } else socket.emit('session', { code: null });
     emitRoomList();
   }));
 
@@ -532,7 +614,15 @@ io.on('connection', (socket) => {
     player.connected = false;
     player.socketId = null;
     room.touched = Date.now();
+    const away = `${player.name} se ha quedado sin conexión`;
+    if (!room.events[0] || room.events[0].text !== away) room.pushEvent(away);
+    if (typeof room.noteDisconnect === 'function') {
+      const result = room.noteDisconnect();
+      if (result && result.effect) io.to(room.code).emit('effect', { type: result.effect });
+      settleTable(room);
+    }
     syncAuto(room);
+    syncFiguras(room);
     emitRoom(room);
     saveRoomsSoon();
   });
@@ -550,7 +640,7 @@ io.on('connection', (socket) => {
     let code = makeCode();
     for (let i = 0; i < 20 && rooms.has(code); i++) code = makeCode();
     const kind = payload && payload.game;
-    const Factory = kind === 'escoba' ? EscobaRoom : kind === 'chinchon' ? ChinchonRoom : Room;
+    const Factory = kind === 'escoba' ? EscobaRoom : kind === 'chinchon' ? ChinchonRoom : kind === 'figuras' ? FigurasRoom : Room;
     const room = new Factory(code, { id, name, socketId: socket.id, connected: true });
     remember(room);
     room.pushEvent(`${name} abre la sala`);
@@ -587,7 +677,7 @@ io.on('connection', (socket) => {
 
     const cap = room.maxPlayers || MAX_PLAYERS;
     if (room.players.size >= cap) return fail(ack, 'La sala está llena');
-    if ((room.game === 'escoba' || room.game === 'chinchon') && room.status !== 'lobby') {
+    if (isCardGame(room) && room.status !== 'lobby') {
       return fail(ack, 'La partida ya ha empezado');
     }
     const left = leaveRoom(id, socket);
@@ -677,6 +767,7 @@ io.on('connection', (socket) => {
       return fail(ack, result.error);
     }
     syncAuto(ctx.room);
+    syncFiguras(ctx.room);
     emitRoom(ctx.room);
     emitRoomList();
     saveRoomsNow();
@@ -703,6 +794,26 @@ io.on('connection', (socket) => {
     reply(ack, { ok: true });
   }));
 
+  socket.on('setManual', safe((payload, ack) => {
+    const ctx = must(socket, ack);
+    if (!ctx || !onlyBingo(ctx, ack)) return;
+    const result = ctx.room.setManual(ctx.id, !!(payload && payload.on));
+    if (result.error) return fail(ack, result.error);
+    emitRoom(ctx.room);
+    saveRoomsSoon();
+    reply(ack, { ok: true });
+  }));
+
+  socket.on('mark', safe((payload, ack) => {
+    const ctx = must(socket, ack);
+    if (!ctx || !onlyBingo(ctx, ack)) return;
+    const result = ctx.room.mark(ctx.id, payload && payload.cardId, payload && payload.n);
+    if (result.error) return fail(ack, result.error);
+    emitRoom(ctx.room);
+    saveRoomsSoon();
+    reply(ack, { ok: true });
+  }));
+
   socket.on('claim', safe((payload, ack) => {
     const ctx = must(socket, ack);
     if (!ctx || !onlyBingo(ctx, ack)) return;
@@ -724,6 +835,7 @@ io.on('connection', (socket) => {
     const result = ctx.room.newRound(ctx.id);
     if (result.error) return fail(ack, result.error);
     clearAuto(ctx.room);
+    syncFiguras(ctx.room);
     emitRoom(ctx.room);
     emitRoomList();
     saveRoomsNow();
@@ -738,6 +850,7 @@ io.on('connection', (socket) => {
     if (!result || result.error) return fail(ack, (result && result.error) || 'No se ha podido');
     if (result.effect) io.to(ctx.room.code).emit('effect', { type: result.effect });
     settleTable(ctx.room);
+    syncFiguras(ctx.room);
     emitRoom(ctx.room);
     emitRoomList();
     if (ctx.room.status === 'playing') saveRoomsSoon();
@@ -761,10 +874,22 @@ io.on('connection', (socket) => {
     cardAct(socket, ack, 'chinchon', (ctx) => ctx.room.drop(ctx.id, payload && payload.card, !!(payload && payload.close)));
   }));
 
+  socket.on('figurasOptions', safe((payload, ack) => {
+    cardAct(socket, ack, 'figuras', (ctx) => ctx.room.setOptions(ctx.id, payload || {}));
+  }));
+
+  socket.on('figurasPlay', safe((_payload, ack) => {
+    cardAct(socket, ack, 'figuras', (ctx) => ctx.room.play(ctx.id));
+  }));
+
+  socket.on('figurasMano', safe((_payload, ack) => {
+    cardAct(socket, ack, 'figuras', (ctx) => ctx.room.mano(ctx.id));
+  }));
+
   socket.on('nextHand', safe((_payload, ack) => {
     const ctx = must(socket, ack);
     if (!ctx) return;
-    if (ctx.room.game !== 'escoba' && ctx.room.game !== 'chinchon') return fail(ack, 'Esta sala es de otro juego');
+    if (!isCardGame(ctx.room)) return fail(ack, 'Esta sala es de otro juego');
     settleTable(ctx.room);
     const result = ctx.room.nextHand(ctx.id);
     if (!result || result.error) return fail(ack, (result && result.error) || 'No se ha podido');
@@ -785,6 +910,7 @@ setInterval(() => {
     if (!anyone && now - (room.touched || room.createdAt || now) > limit) {
       console.log(`[${code}] sala cerrada por inactividad`);
       clearAuto(room);
+      stopFiguras(room);
       for (const id of room.players.keys()) {
         if (playerRoom.get(id) === code) playerRoom.delete(id);
       }
@@ -820,7 +946,7 @@ server.on('error', (err) => {
 server.listen(PORT, '0.0.0.0', () => {
   const urls = lanUrls();
   console.log('');
-  console.log('  Salón listo: bingo, escoba y chinchón');
+  console.log('  Salón listo: bingo, escoba, chinchón y sota, caballo y rey');
   console.log(`  En este equipo:  http://localhost:${PORT}`);
   if (urls.length) {
     for (const url of urls) console.log(`  En el WiFi:      ${url}`);

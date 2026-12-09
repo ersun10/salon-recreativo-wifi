@@ -10,13 +10,21 @@ if (!playerId) {
 }
 
 let muted = storage.getItem('bingo.mute') === '1';
+let voiceStyle = storage.getItem('bingo.voiceStyle') || 'full';
+if (voiceStyle !== 'words' && voiceStyle !== 'digits') voiceStyle = 'full';
+let voiceRate = storage.getItem('bingo.voiceRate') || 'normal';
+if (voiceRate !== 'slow' && voiceRate !== 'fast') voiceRate = 'normal';
+const VOICE_RATES = { slow: 0.78, normal: 0.92, fast: 1.12 };
+let savedRoom = storage.getItem('bingo.room') || '';
+let resumePending = !!savedRoom;
+let dropped = false;
 let info = {};
 let coins = null;
 let room = null;
 let openRooms = [];
 let screen = '';
 let boardOpen = window.matchMedia('(min-width: 900px)').matches;
-const GAME_NAME = { bingo: 'Bingo', escoba: 'Escoba', chinchon: 'Chinchón' };
+const GAME_NAME = { bingo: 'Bingo', escoba: 'Escoba', chinchon: 'Chinchón', figuras: 'Sota, caballo y rey' };
 let gamePick = storage.getItem('bingo.game') || 'bingo';
 if (!GAME_NAME[gamePick]) gamePick = 'bingo';
 let audioCtx = null;
@@ -98,6 +106,123 @@ function blip() {
   tone(523.25, 0, 0.08, 'sine', 0.05);
   tone(783.99, 0.07, 0.12, 'sine', 0.045);
   if (!muted && navigator.vibrate) navigator.vibrate(18);
+}
+
+const BALL_DIGIT = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve'];
+const BALL_SPECIAL = {
+  11: 'once', 12: 'doce', 13: 'trece', 14: 'catorce', 15: 'quince',
+  16: 'dieciséis', 17: 'diecisiete', 18: 'dieciocho', 19: 'diecinueve',
+  20: 'veinte', 21: 'veintiuno', 22: 'veintidós', 23: 'veintitrés', 24: 'veinticuatro',
+  25: 'veinticinco', 26: 'veintiséis', 27: 'veintisiete', 28: 'veintiocho', 29: 'veintinueve',
+};
+const BALL_TENS = ['', '', '', 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa'];
+
+function ballCall(n) {
+  const value = Number(n);
+  let words = '';
+  if (value < 10) words = BALL_DIGIT[value];
+  else if (value === 10) words = 'diez';
+  else if (BALL_SPECIAL[value]) words = BALL_SPECIAL[value];
+  else {
+    const ten = Math.floor(value / 10);
+    const unit = value % 10;
+    words = unit ? `${BALL_TENS[ten]} y ${BALL_DIGIT[unit]}` : BALL_TENS[ten];
+  }
+  const digits = String(value).split('').map((digit) => BALL_DIGIT[Number(digit)]).join(', ');
+  return { words, digits, said: `${words}, ${digits}` };
+}
+
+function spanishVoice() {
+  if (!window.speechSynthesis) return null;
+  const voices = speechSynthesis.getVoices();
+  return voices.find((voice) => /es[-_]ES/i.test(voice.lang))
+    || voices.find((voice) => /^es/i.test(voice.lang))
+    || null;
+}
+
+function spokenBall(n) {
+  const call = ballCall(n);
+  if (voiceStyle === 'words') return call.words;
+  if (voiceStyle === 'digits') return call.digits;
+  return call.said;
+}
+
+function announceBall(n) {
+  if (muted || !window.speechSynthesis || !n) return;
+  speakSpanish(spokenBall(n), VOICE_RATES[voiceRate] || 0.92);
+}
+
+let heardCall = 0;
+
+function speakSpanish(text, rate) {
+  if (muted || !window.speechSynthesis || !text) return;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = 'es-ES';
+  utter.rate = rate || 1;
+  const voice = spanishVoice();
+  if (voice) utter.voice = voice;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(utter);
+}
+
+function maybeSpeakCall(next) {
+  if (!next || next.game !== 'figuras') {
+    heardCall = 0;
+    return;
+  }
+  if (next.status !== 'playing' || next.announce !== 'voice' || next.phase === 'slap') return;
+  if (!next.callSeq || next.callSeq === heardCall) return;
+  heardCall = next.callSeq;
+  speakSpanish(next.callWord, VOICE_RATES[voiceRate] || 0.92);
+}
+
+function voiceHtml() {
+  const style = (id, label) => `<button type="button" class="chip${voiceStyle === id ? ' on' : ''}" data-voice="${id}">${label}</button>`;
+  const rate = (id, label) => `<button type="button" class="chip${voiceRate === id ? ' on' : ''}" data-vrate="${id}">${label}</button>`;
+  return `
+    <p class="eyebrow">Cómo se oye en este móvil</p>
+    <div class="voice-row">
+      ${style('full', 'Completa')}
+      ${style('words', 'Palabras')}
+      ${style('digits', 'Dígitos')}
+      ${rate('slow', 'Lenta')}
+      ${rate('normal', 'Normal')}
+      ${rate('fast', 'Rápida')}
+    </div>
+    <p class="fine">Completa dice sesenta y nueve, seis, nueve. Palabras o dígitos, solo una de las dos. El ritmo vale también para la cuenta de sota, caballo y rey.</p>`;
+}
+
+function paintVoice() {
+  const el = document.getElementById('voice');
+  if (!el) return;
+  const sig = `${voiceStyle}|${voiceRate}`;
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.innerHTML = voiceHtml();
+}
+
+function awayHtml(players) {
+  const names = (players || []).filter((player) => player.connected === false).map((player) => player.name);
+  if (!names.length) return '';
+  const who = names.length === 1
+    ? `${names[0]} se ha quedado sin conexión`
+    : `${names.join(', ')} se han quedado sin conexión`;
+  return `<p class="banner away">${esc(who)}. Si vuelven, entran solos en la partida.</p>`;
+}
+
+function paintAway() {
+  const el = document.getElementById('away');
+  if (!el || !room) return;
+  el.innerHTML = awayHtml(room.players);
+}
+
+function primeVoice() {
+  if (!window.speechSynthesis || muted) return;
+  const utter = new SpeechSynthesisUtterance(' ');
+  utter.volume = 0.01;
+  utter.lang = 'es-ES';
+  utter.rate = 2;
+  speechSynthesis.speak(utter);
 }
 
 function fanfare(big) {
@@ -211,15 +336,21 @@ function buyHtml() {
 }
 
 function autoHtml() {
-  if (!room.youCanDeal || room.status === 'finished') return '';
+  if (room.status === 'finished') return '';
   const speeds = [[4000, 'Lenta'], [2500, 'Normal'], [1600, 'Rápida']];
-  return `
+  const drum = room.youCanDeal ? `
     <div class="auto-row">
       <button type="button" class="chip ${room.auto.on ? 'on' : ''}" id="auto-toggle">${room.auto.on ? 'Auto' : 'Manual'}</button>
       ${speeds.map(([ms, label]) => `<button type="button" class="chip ${room.auto.everyMs === ms ? 'on' : ''}" data-speed="${ms}">${label}</button>`).join('')}
     </div>
     ${room.status === 'lobby' && room.auto.on ? '<p class="fine">Al empezar, el bombo tira solo.</p>' : ''}
-    <p id="countdown" class="fine countdown"></p>`;
+    <p id="countdown" class="fine countdown"></p>` : '';
+  const mark = room.status === 'lobby' ? `
+    <div class="auto-row">
+      <button type="button" class="chip ${room.manualMarks ? 'on' : ''}" id="manual-toggle"${room.youCanDeal ? '' : ' disabled'}>${room.manualMarks ? 'Tachar a mano' : 'Se tachan solos'}</button>
+    </div>
+    <p class="fine">${room.manualMarks ? 'Cada jugador tacha los números que hayan salido.' : 'Los números se tachan solos al salir.'}</p>` : '';
+  return drum + mark;
 }
 
 function lobbyDock() {
@@ -236,8 +367,11 @@ function playDock() {
     return `<p class="hint">Esperando a que ${esc(room.hostName)} abra otra partida.</p>`;
   }
   let html = '';
-  const claiming = room.canClaim.bingo || room.canClaim.linea;
-  if (room.canClaim.bingo) {
+  const claiming = !room.manualMarks && (room.canClaim.bingo || room.canClaim.linea);
+  if (room.manualMarks && room.status === 'playing') {
+    if (!room.linea) html += '<button type="button" class="btn btn-line" data-claim="linea">¡LÍNEA!</button>';
+    html += '<button type="button" class="btn btn-bingo" data-claim="bingo">¡BINGO!</button>';
+  } else if (room.canClaim.bingo) {
     html += '<button type="button" class="btn btn-bingo" data-claim="bingo">¡BINGO!</button>';
     if (!room.linea) html += '<p class="hint">También se lleva la línea.</p>';
   } else if (room.canClaim.linea) {
@@ -281,7 +415,7 @@ function paintEconomy() {
   if (!el) return;
   const daily = info.daily || 200;
   const price = info.price || 10;
-  if (gamePick === 'escoba' || gamePick === 'chinchon') {
+  if (gamePick === 'escoba' || gamePick === 'chinchon' || gamePick === 'figuras') {
     el.textContent = 'Cada jugador apuesta 10 monedas. Quien gana la partida se lleva todo el bote.';
   } else el.textContent = `Hoy entras con ${daily} monedas. Cada cartón cuesta ${price}.`;
 }
@@ -294,7 +428,7 @@ function paintRules() {
   const games = {
     bingo: `
       <li>Cada cartón cuesta ${price} monedas. El día empieza con ${daily}. Si al día siguiente tienes menos, vuelves a ${daily}; lo que hayas ganado se conserva.</li>
-      <li>El cartón tiene 15 números en 3 filas. El anfitrión saca bolas del 1 al 90 y se tachan solas.</li>
+      <li>El cartón tiene 15 números en 3 filas. El anfitrión saca bolas del 1 al 90 y se cantan: sesenta y nueve, seis, nueve. Se tachan solas, o a mano si se pacta al abrir la sala.</li>
       <li>La primera fila completa es la línea: 30% del bote, mínimo 20. El cartón entero es el bingo: el resto, mínimo 60. Hay que cantarlo con el botón.</li>`,
     escoba: `
       <li>Baraja de 40. Tres cartas y cuatro en la mesa. Se captura sumando exactamente 15. La sota vale 8, el caballo 9 y el rey 10.</li>
@@ -306,13 +440,17 @@ function paintRules() {
       <li>Tríos del mismo número y escaleras del mismo palo, del as al rey, con el 7 seguido de la sota. El as no sigue al rey.</li>
       <li>Cierras con 5 puntos sueltos o menos. Con todo ligado, menos diez. Siete seguidas de un palo es chinchón y gana la partida. Quien pasa de 100 queda fuera.</li>
       <li>Cada jugador apuesta 10 monedas. Quien gana la partida se lleva todas las de la mesa.</li>`,
+    figuras: `
+      <li>Se reparte toda la baraja boca abajo. La sala dice uno, dos, tres… y se queda en esa palabra hasta que destapas. Luego pasa a la siguiente, al ritmo que elija quien abre la sala.</li>
+      <li>Si coincide, todos ponen la mano: el último se lleva el montón. Si la pones cuando no toca, también te lo llevas.</li>
+      <li>Gana quien se queda sin cartas. Cada jugador apuesta 10 monedas y quien gana se lleva el bote.</li>`,
   };
   root.innerHTML = `
     <details class="rules">
       <summary>Cómo se juega</summary>
       <ol>
         <li>Quien esté en el mismo WiFi abre la dirección de arriba.</li>
-        <li>Elige bingo, escoba o chinchón. Una persona crea la sala y el resto entra con el código, o tocando la sala en la lista.</li>
+        <li>Elige un juego. Una persona crea la sala y el resto entra con el código, o tocando la sala en la lista.</li>
         ${games[gamePick] || games.bingo}
       </ol>
     </details>`;
@@ -370,7 +508,7 @@ function mountHome() {
       <header class="hero">
         <p class="eyebrow">Misma WiFi · sala con código</p>
         <h1>Salón</h1>
-        <p class="lede">Bingo, escoba y chinchón para los móviles de casa.</p>
+        <p class="lede">Bingo y baraja española para los móviles de casa.</p>
         <p class="balance" data-balance>…</p>
         <p class="fine" id="economy"></p>
       </header>
@@ -378,6 +516,7 @@ function mountHome() {
         <button type="button" class="gamepick" data-game="bingo">Bingo<small>cartones</small></button>
         <button type="button" class="gamepick" data-game="escoba">Escoba<small>sumar 15</small></button>
         <button type="button" class="gamepick" data-game="chinchon">Chinchón<small>ligar cartas</small></button>
+        <button type="button" class="gamepick" data-game="figuras">Sota, caballo y rey<small>la mano al montón</small></button>
       </div>
       <section class="panel">
         <label for="name">Tu nombre
@@ -419,12 +558,14 @@ function mountLobby() {
       <button type="button" class="btn btn-ghost" id="share">Compartir invitación</button>
       <p class="fine" id="invite-url"></p>
       <section class="pot" id="pot"></section>
+      <div id="away"></div>
       <h2>En la sala</h2>
       <ul class="people" id="players"></ul>
       <h2>Tus cartones</h2>
       <div id="cards"></div>
       <div id="buy"></div>
       <div id="auto"></div>
+      <div id="voice"></div>
       <div class="dock" id="dock"></div>
     </div>`;
   const input = document.getElementById('rename');
@@ -446,13 +587,15 @@ function mountPlay() {
           </header>
           <div id="ball" aria-live="polite"></div>
           <div id="recent" class="recent"></div>
+          <div id="voice"></div>
         </div>
+        <div id="away"></div>
         <div id="banner" aria-live="assertive"></div>
         <p id="dealnote" class="fine"></p>
         <section class="sheets">
           <div id="showcase"></div>
           <h2>Tus cartones</h2>
-          <p class="fine">Se tachan solos. Cuando cierres una fila o el cartón, cántalo abajo.</p>
+          <p class="fine" id="mark-help">Se tachan solos. Cuando cierres una fila o el cartón, cántalo abajo.</p>
           <div id="cards"></div>
         </section>
         <section class="side">
@@ -513,6 +656,8 @@ function paintLobby() {
   const buy = document.getElementById('buy');
   if (buy) buy.innerHTML = buyHtml();
   paintAuto();
+  paintVoice();
+  paintAway();
   const dock = document.getElementById('dock');
   const sig = `${room.youCanDeal}|${room.cardCount}|${room.hostName}`;
   if (dock && dock.dataset.sig !== sig) {
@@ -524,7 +669,7 @@ function paintLobby() {
 function paintAuto() {
   const el = document.getElementById('auto');
   if (!el || !room) return;
-  const sig = `${room.youCanDeal}|${room.status}|${room.auto.on}|${room.auto.everyMs}`;
+  const sig = `${room.youCanDeal}|${room.status}|${room.auto.on}|${room.auto.everyMs}|${room.manualMarks ? 1 : 0}`;
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   el.innerHTML = autoHtml();
@@ -533,21 +678,24 @@ function paintAuto() {
 function paintBall() {
   const el = document.getElementById('ball');
   if (!el) return;
-  const key = room.lastBall == null ? '' : String(room.lastBall);
+  const key = room.lastBall == null ? '' : `${room.lastBall}|${voiceStyle}`;
   if (el.dataset.n === key) return;
   el.dataset.n = key;
   if (room.lastBall == null) {
     el.innerHTML = '<div class="bigball idle" aria-hidden="true">–</div><p class="ballcap">Todavía no ha salido ninguna</p>';
     return;
   }
-  el.innerHTML = `<div class="bigball fresh ${decade(room.lastBall)}">${room.lastBall}</div><p class="ballcap">Bola ${room.called.length} de 90</p>`;
+  const said = spokenBall(room.lastBall);
+  el.innerHTML = `<div class="bigball fresh ${decade(room.lastBall)}">${room.lastBall}</div><p class="ballsaid">${esc(said)}</p><p class="ballcap">Bola ${room.called.length} de 90</p>`;
 }
 
 function paintRecent() {
   const el = document.getElementById('recent');
   if (!el) return;
-  const prev = room.called.slice(-6, -1);
-  el.innerHTML = prev.map((n) => `<span class="miniball ${decade(n)}">${n}</span>`).join('');
+  const prev = room.called.slice(-9, -1);
+  el.innerHTML = prev.length
+    ? `<span class="recent-label">Últimas</span>${prev.map((n) => `<span class="miniball ${decade(n)}">${n}</span>`).join('')}`
+    : '';
 }
 
 function paintBanner() {
@@ -597,11 +745,14 @@ function paintOwnCards() {
     carton.querySelectorAll('.cell').forEach((cell) => {
       const row = Number(cell.dataset.row);
       const n = cell.dataset.n ? Number(cell.dataset.n) : null;
+      const marked = new Set(meta && meta.marks ? meta.marks : []);
+      const byHand = !!(room.manualMarks && room.status === 'playing');
       if (n != null) {
-        cell.classList.toggle('on', called.has(n));
-        cell.classList.toggle('hot', n === room.lastBall);
+        cell.classList.toggle('markable', byHand);
+        cell.classList.toggle('on', byHand ? marked.has(n) : called.has(n));
+        cell.classList.toggle('hot', n === room.lastBall && called.has(n) && !(byHand && marked.has(n)));
       }
-      const openLine = !!(meta && meta.rows.includes(row) && !room.linea);
+      const openLine = !byHand && !!(meta && meta.rows.includes(row) && !room.linea);
       const wonLine = !!(room.linea && room.linea.playerId === room.yourId && room.linea.cardId === carton.dataset.id && room.linea.row === row);
       cell.classList.toggle('line', openLine);
       cell.classList.toggle('won', wonLine);
@@ -642,9 +793,18 @@ function paintPlay() {
       : '';
   }
   paintAuto();
+  paintVoice();
+  paintAway();
+  const help = document.getElementById('mark-help');
+  if (help) {
+    help.textContent = room.manualMarks
+      ? 'Toca un número de tu cartón cuando haya salido. Si cierras fila o cartón, cántalo abajo.'
+      : 'Se tachan solos. Cuando cierres una fila o el cartón, cántalo abajo.';
+  }
   paintBoard();
   const feed = document.getElementById('feed');
-  if (feed) feed.innerHTML = room.events.length ? `<ul class="feed">${room.events.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : '';
+  const notes = room.events.filter((text) => !/^sale el \d+$/i.test(text) && !/^ha salido el \d+$/i.test(text));
+  if (feed) feed.innerHTML = notes.length ? `<ul class="feed">${notes.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : '';
   const sum = document.getElementById('people-sum');
   if (sum) sum.textContent = `Jugadores · ${room.players.length}`;
   const people = document.getElementById('players');
@@ -652,7 +812,7 @@ function paintPlay() {
   paintShowcase();
   paintOwnCards();
   const dock = document.getElementById('dock');
-  const sig = `${room.status}|${room.youCanDeal}|${room.canClaim.linea}|${room.canClaim.bingo}|${room.linea ? 1 : 0}|${room.hostName}|${room.hostConnected}`;
+  const sig = `${room.status}|${room.youCanDeal}|${room.canClaim.linea}|${room.canClaim.bingo}|${room.linea ? 1 : 0}|${room.hostName}|${room.hostConnected}|${room.manualMarks ? 1 : 0}`;
   if (dock && dock.dataset.sig !== sig) {
     dock.dataset.sig = sig;
     dock.innerHTML = playDock();
@@ -660,7 +820,16 @@ function paintPlay() {
 }
 
 function applyScreen() {
-  if (room && (room.game === 'escoba' || room.game === 'chinchon')) {
+  if (resumePending && !room) {
+    if (screen !== 'resume') {
+      screen = 'resume';
+      document.body.dataset.screen = 'home';
+      document.body.dataset.game = '';
+      document.getElementById('app').innerHTML = `<p class="boot">Volviendo a la sala ${esc(savedRoom)}…</p>`;
+    }
+    return;
+  }
+  if (room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras')) {
     screen = room.status === 'lobby' ? 'card-lobby' : 'card-table';
     if (window.Mesas) Mesas.apply(room);
     return;
@@ -708,12 +877,26 @@ function joinCode(code) {
   ask('joinRoom', { name, code: clean });
 }
 
-function leaveRoom() {
-  if (room && room.game && room.game !== 'bingo' && room.status !== 'lobby') {
-    if (!window.confirm('Si sales ahora abandonas la partida. ¿Sales?')) return;
-  } else if (room && room.status !== 'lobby') {
-    if (!window.confirm('Si sales ahora pierdes los cartones de esta partida. ¿Sales?')) return;
+function leaveWarning() {
+  if (!room || room.status === 'lobby' || room.status === 'finished') return '';
+  const card = room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras';
+  if (!card) return 'Si sales ahora pierdes los cartones de esta partida. ¿Sales?';
+  const pot = room.pot || 0;
+  const others = (room.players || []).filter((player) => !player.isYou && (room.game !== 'chinchon' || !player.eliminated));
+  if (others.length <= 1) {
+    const who = others[0] ? others[0].name : 'quien se queda';
+    return `Si sales, ${who} se lleva el bote de ${pot} monedas. ¿Sales?`;
   }
+  if (room.game === 'figuras') {
+    return `Si sales, dejas tu apuesta en la mesa. El bote sigue en ${pot} monedas y la partida continúa. ¿Sales?`;
+  }
+  const pairs = room.game === 'escoba' && room.pairs ? ' Se deja de jugar por parejas.' : '';
+  return `Si sales, dejas tu apuesta en la mesa. Esta mano no cuenta.${pairs} El bote sigue en ${pot} monedas hasta que alguien gane. ¿Sales?`;
+}
+
+function leaveRoom() {
+  const warning = leaveWarning();
+  if (warning && !window.confirm(warning)) return;
   ask('leave', {}, (res) => {
     if (res.refunded) {
       toast(res.refunded === 1 ? `Cartón devuelto · +${room ? room.price : 10}` : `Has recuperado ${res.refunded * (room ? room.price : 10)} monedas`);
@@ -749,8 +932,26 @@ socket.on('connect', () => {
 });
 
 socket.on('disconnect', () => {
+  dropped = !!savedRoom;
   net.hidden = false;
-  net.textContent = 'Sin conexión. Reintentando…';
+  net.textContent = savedRoom
+    ? `Sin conexión. Al volver entras en la sala ${savedRoom}.`
+    : 'Sin conexión. Reintentando…';
+});
+
+socket.on('session', (info) => {
+  if (info && info.code) return;
+  const missing = savedRoom;
+  resumePending = false;
+  if (!missing) {
+    if (!room) applyScreen();
+    return;
+  }
+  toast(`La sala ${missing} ya no está`, 'bad');
+  storage.removeItem('bingo.room');
+  savedRoom = '';
+  room = null;
+  applyScreen();
 });
 
 socket.on('wallet', (wallet) => {
@@ -766,31 +967,59 @@ socket.on('rooms', (list) => {
 });
 
 socket.on('state', (next) => {
+  const cameBack = dropped;
+  const resumed = resumePending;
+  dropped = false;
+  resumePending = false;
   room = next;
+  savedRoom = next.code || '';
+  if (savedRoom) storage.setItem('bingo.room', savedRoom);
   if (typeof next.yourCoins === 'number') coins = next.yourCoins;
+  maybeSpeakCall(next);
   applyScreen();
+  if (cameBack) toast(`Has vuelto a la sala ${savedRoom}`);
+  else if (resumed) toast(`Sigues en la sala ${savedRoom}`);
 });
 
 socket.on('left', () => {
   room = null;
+  dropped = false;
+  resumePending = false;
+  savedRoom = '';
+  storage.removeItem('bingo.room');
   applyScreen();
 });
 
 socket.on('effect', (effect) => {
   if (!effect) return;
-  if (effect.type === 'ball') blip();
+  if (effect.type === 'ball') {
+    blip();
+    announceBall(effect.n);
+  }
   if (effect.type === 'linea') fanfare(false);
-  if (effect.type === 'bingo' || effect.type === 'chinchon') {
+  if (effect.type === 'bingo' || effect.type === 'chinchon' || effect.type === 'win') {
     fanfare(true);
     confetti();
   }
-  if (effect.type === 'escoba' || effect.type === 'close') fanfare(false);
+  if (effect.type === 'escoba' || effect.type === 'close' || effect.type === 'slap') fanfare(false);
+  if (effect.type === 'badslap') tone(196, 0, 0.18, 'sawtooth', 0.03);
 });
 
+if (window.speechSynthesis) speechSynthesis.getVoices();
+document.body.addEventListener('pointerdown', primeVoice, { once: true });
+
 document.body.addEventListener('click', (event) => {
+  const cell = event.target.closest('.cell.markable');
+  if (cell && room && room.manualMarks && room.status === 'playing') {
+    const carton = cell.closest('.carton');
+    if (carton) {
+      ask('mark', { cardId: carton.dataset.id, n: Number(cell.dataset.n) });
+      return;
+    }
+  }
   const target = event.target.closest('button, #bigcode');
   if (!target) return;
-  if (room && (room.game === 'escoba' || room.game === 'chinchon') && window.Mesas && Mesas.handle(target)) return;
+  if (room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras') && window.Mesas && Mesas.handle(target)) return;
   if (target.dataset.game) {
     gamePick = target.dataset.game;
     storage.setItem('bingo.game', gamePick);
@@ -802,9 +1031,23 @@ document.body.addEventListener('click', (event) => {
   else if (target.id === 'share') shareInvite();
   else if (target.id === 'bigcode' && room) copyText(room.code, 'Código copiado');
   else if (target.id === 'leave') leaveRoom();
-  else if (target.id === 'mute') {
+  else if (target.dataset.voice) {
+    voiceStyle = target.dataset.voice;
+    if (voiceStyle !== 'words' && voiceStyle !== 'digits') voiceStyle = 'full';
+    storage.setItem('bingo.voiceStyle', voiceStyle);
+    const ball = document.getElementById('ball');
+    if (ball) ball.dataset.n = '';
+    paintVoice();
+    if (room && (!room.game || room.game === 'bingo')) paintBall();
+  } else if (target.dataset.vrate) {
+    voiceRate = target.dataset.vrate;
+    if (voiceRate !== 'slow' && voiceRate !== 'fast') voiceRate = 'normal';
+    storage.setItem('bingo.voiceRate', voiceRate);
+    paintVoice();
+  } else if (target.id === 'mute') {
     muted = !muted;
     storage.setItem('bingo.mute', muted ? '1' : '0');
+    if (muted && window.speechSynthesis) speechSynthesis.cancel();
     paintMute();
   } else if (target.id === 'start') ask('start');
   else if (target.id === 'again') ask('newRound');
@@ -817,6 +1060,8 @@ document.body.addEventListener('click', (event) => {
     });
   } else if (target.dataset.refund) {
     ask('refundCard', { cardId: target.dataset.refund }, () => toast(`Devuelto · +${room.price}`));
+  } else if (target.id === 'manual-toggle' && room) {
+    ask('setManual', { on: !room.manualMarks });
   } else if (target.id === 'auto-toggle' && room) {
     ask('setAuto', { on: !room.auto.on, everyMs: room.auto.everyMs });
   } else if (target.dataset.speed && room) {
@@ -848,10 +1093,10 @@ document.body.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && event.target.id === 'code') joinCode(event.target.value);
   if (event.key === 'Enter' && event.target.id === 'rename') event.target.blur();
   if (event.code !== 'Space' || event.target.matches('input, textarea') || !room) return;
-  if (room.canClaim && room.canClaim.bingo) {
+  if (!room.manualMarks && room.canClaim && room.canClaim.bingo) {
     event.preventDefault();
     ask('claim', { type: 'bingo' });
-  } else if (room.canClaim && room.canClaim.linea) {
+  } else if (!room.manualMarks && room.canClaim && room.canClaim.linea) {
     event.preventDefault();
     ask('claim', { type: 'linea' });
   } else if (room.youCanDeal && room.status === 'playing') {
