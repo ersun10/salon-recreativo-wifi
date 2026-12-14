@@ -12,5 +12,11 @@ if not exist node_modules (
   node --use-system-ca "%ProgramFiles%\nodejs\node_modules\npm\bin\npm-cli.js" install
   if errorlevel 1 call npm install
 )
+echo.
+echo Abriendo el salon en el puerto 42000.
+echo Deja esta ventana abierta mientras jugais.
+echo Abre el puerto 42000 en el router para que entren los moviles.
+echo Si Windows pregunta, permite Node.js en redes privadas.
+echo.
 node server.js
 pause

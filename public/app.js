@@ -24,7 +24,7 @@ let room = null;
 let openRooms = [];
 let screen = '';
 let boardOpen = window.matchMedia('(min-width: 900px)').matches;
-const GAME_NAME = { bingo: 'Bingo', escoba: 'Escoba', chinchon: 'Chinchón', figuras: 'Sota, caballo y rey' };
+const GAME_NAME = { bingo: 'Bingo', escoba: 'Escoba', chinchon: 'Chinchón', figuras: 'Sota, caballo y rey', ahorcado: 'El ahorcado', crucigrama: 'Crucigrama' };
 let gamePick = storage.getItem('bingo.game') || 'bingo';
 if (!GAME_NAME[gamePick]) gamePick = 'bingo';
 let audioCtx = null;
@@ -366,23 +366,17 @@ function playDock() {
     if (room.youCanDeal) return '<button type="button" class="btn btn-gold" id="again">Nueva partida</button>';
     return `<p class="hint">Esperando a que ${esc(room.hostName)} abra otra partida.</p>`;
   }
-  let html = '';
-  const claiming = !room.manualMarks && (room.canClaim.bingo || room.canClaim.linea);
-  if (room.manualMarks && room.status === 'playing') {
-    if (!room.linea) html += '<button type="button" class="btn btn-line" data-claim="linea">¡LÍNEA!</button>';
-    html += '<button type="button" class="btn btn-bingo" data-claim="bingo">¡BINGO!</button>';
-  } else if (room.canClaim.bingo) {
-    html += '<button type="button" class="btn btn-bingo" data-claim="bingo">¡BINGO!</button>';
-    if (!room.linea) html += '<p class="hint">También se lleva la línea.</p>';
-  } else if (room.canClaim.linea) {
-    html += '<button type="button" class="btn btn-line" data-claim="linea">¡LÍNEA!</button>';
-  }
+  const buttons = [];
   if (room.youCanDeal) {
-    html += `<button type="button" class="${claiming ? 'btn btn-ghost' : 'btn btn-gold'}" id="draw">Sacar bola</button>`;
-  } else if (!claiming) {
-    html += `<p class="hint">${esc(room.hostConnected ? room.hostName : 'Alguien')} saca las bolas.</p>`;
+    buttons.push('<button type="button" class="btn btn-gold" id="draw">Sacar bola</button>');
   }
-  return html;
+  if (!room.linea) {
+    const ready = room.canClaim && room.canClaim.linea ? '' : ' idle';
+    buttons.push(`<button type="button" class="btn btn-line${ready}" data-claim="linea">¡LÍNEA!</button>`);
+  }
+  const bingoReady = room.canClaim && room.canClaim.bingo ? '' : ' idle';
+  buttons.push(`<button type="button" class="btn btn-bingo${bingoReady}" data-claim="bingo">¡BINGO!</button>`);
+  return `<div class="dock-row">${buttons.join('')}</div>`;
 }
 
 function boardHtml() {
@@ -415,7 +409,9 @@ function paintEconomy() {
   if (!el) return;
   const daily = info.daily || 200;
   const price = info.price || 10;
-  if (gamePick === 'escoba' || gamePick === 'chinchon' || gamePick === 'figuras') {
+  if (gamePick === 'crucigrama') {
+    el.textContent = 'Solo no se apuesta. Entre dos, cada uno pone 10 monedas y quien lo complete antes se lleva el bote.';
+  } else if (gamePick === 'escoba' || gamePick === 'chinchon' || gamePick === 'figuras' || gamePick === 'ahorcado') {
     el.textContent = 'Cada jugador apuesta 10 monedas. Quien gana la partida se lleva todo el bote.';
   } else el.textContent = `Hoy entras con ${daily} monedas. Cada cartón cuesta ${price}.`;
 }
@@ -444,6 +440,14 @@ function paintRules() {
       <li>Se reparte toda la baraja boca abajo. La sala dice uno, dos, tres… y se queda en esa palabra hasta que destapas. Luego pasa a la siguiente, al ritmo que elija quien abre la sala.</li>
       <li>Si coincide, todos ponen la mano: el último se lleva el montón. Si la pones cuando no toca, también te lo llevas.</li>
       <li>Gana quien se queda sin cartas. Cada jugador apuesta 10 monedas y quien gana se lleva el bote.</li>`,
+    ahorcado: `
+      <li>De 2 a 4. Una persona piensa una palabra y los demás dicen letras por turnos. La E vale para la É. La Ñ es distinta.</li>
+      <li>Si la letra está, sale en todos sus sitios. Si no, se dibuja una parte del muñeco. A los seis fallos queda colgado.</li>
+      <li>Quien completa la palabra se lleva el bote. Si se cuelga, se lo lleva quien la pensó. Cada uno apuesta 10 monedas.</li>`,
+    crucigrama: `
+      <li>Un crucigrama de verdad: casillas negras, números y pistas. Toca una casilla y escribe. Tócala otra vez para pasar de horizontal a vertical.</li>
+      <li>Puedes jugar solo, sin apostar, y comprobar las letras. Entre dos se juega el mismo crucigrama, cada uno el suyo, y no ves lo que escribe el otro.</li>
+      <li>Entre dos, cada uno pone 10 monedas. Quien lo complete antes se lleva el bote.</li>`,
   };
   root.innerHTML = `
     <details class="rules">
@@ -491,8 +495,9 @@ function paintRoomList() {
     const people = item.players === 1 ? 'jugador' : 'jugadores';
     const cardWord = item.cards === 1 ? 'cartón' : 'cartones';
     const game = GAME_NAME[item.game] || 'Bingo';
+    const alone = item.solo ? ' · solo' : '';
     const detail = item.game && item.game !== 'bingo'
-      ? `${esc(item.hostName)} · ${item.players} ${people}`
+      ? `${esc(item.hostName)} · ${item.players} ${people}${alone}`
       : `${esc(item.hostName)} · ${item.players} ${people} · ${item.cards} ${cardWord}`;
     return `
       <button type="button" class="roomrow" data-join="${esc(item.code)}">
@@ -508,7 +513,7 @@ function mountHome() {
       <header class="hero">
         <p class="eyebrow">Misma WiFi · sala con código</p>
         <h1>Salón</h1>
-        <p class="lede">Bingo y baraja española para los móviles de casa.</p>
+        <p class="lede">Bingo, baraja y palabras para los móviles de casa.</p>
         <p class="balance" data-balance>…</p>
         <p class="fine" id="economy"></p>
       </header>
@@ -517,6 +522,8 @@ function mountHome() {
         <button type="button" class="gamepick" data-game="escoba">Escoba<small>sumar 15</small></button>
         <button type="button" class="gamepick" data-game="chinchon">Chinchón<small>ligar cartas</small></button>
         <button type="button" class="gamepick" data-game="figuras">Sota, caballo y rey<small>la mano al montón</small></button>
+        <button type="button" class="gamepick" data-game="ahorcado">El ahorcado<small>adivina la palabra</small></button>
+        <button type="button" class="gamepick" data-game="crucigrama">Crucigrama<small>solo o en pareja</small></button>
       </div>
       <section class="panel">
         <label for="name">Tu nombre
@@ -552,20 +559,23 @@ function mountLobby() {
       </header>
       <p class="eyebrow">Sala · toca el código para copiarlo</p>
       <h1 id="bigcode" class="roomcode"></h1>
-      <label class="rename">Tu nombre
-        <input id="rename" maxlength="18" autocomplete="nickname" enterkeyhint="done">
-      </label>
-      <button type="button" class="btn btn-ghost" id="share">Compartir invitación</button>
-      <p class="fine" id="invite-url"></p>
       <section class="pot" id="pot"></section>
       <div id="away"></div>
-      <h2>En la sala</h2>
-      <ul class="people" id="players"></ul>
-      <h2>Tus cartones</h2>
+      <p class="roster" id="roster"></p>
       <div id="cards"></div>
       <div id="buy"></div>
-      <div id="auto"></div>
-      <div id="voice"></div>
+      <details class="more">
+        <summary>Opciones</summary>
+        <label class="rename">Tu nombre
+          <input id="rename" maxlength="18" autocomplete="nickname" enterkeyhint="done">
+        </label>
+        <button type="button" class="btn btn-ghost" id="share">Compartir invitación</button>
+        <p class="fine" id="invite-url"></p>
+        <div id="auto"></div>
+        <div id="voice"></div>
+        <h2>En la sala</h2>
+        <ul class="people" id="players"></ul>
+      </details>
       <div class="dock" id="dock"></div>
     </div>`;
   const input = document.getElementById('rename');
@@ -575,42 +585,39 @@ function mountLobby() {
 function mountPlay() {
   document.getElementById('app').innerHTML = `
     <div class="screen">
-      <div class="layout">
+      <header class="topbar">
+        <button type="button" class="iconbtn" id="leave">Salir</button>
+        <div class="top-mid">
+          <strong id="room-code" class="topcode"></strong>
+          <span data-balance>…</span>
+        </div>
+        <button type="button" class="iconbtn" id="mute">Sonido</button>
+      </header>
+      <div id="away"></div>
+      <div id="banner" aria-live="assertive"></div>
+      <p id="dealnote" class="fine"></p>
+      <div class="play-split">
         <div class="ballbar">
-          <header class="topbar">
-            <button type="button" class="iconbtn" id="leave">Salir</button>
-            <div class="top-mid">
-              <strong id="room-code" class="topcode"></strong>
-              <span data-balance>…</span>
-            </div>
-            <button type="button" class="iconbtn" id="mute">Sonido</button>
-          </header>
           <div id="ball" aria-live="polite"></div>
           <div id="recent" class="recent"></div>
-          <div id="voice"></div>
         </div>
-        <div id="away"></div>
-        <div id="banner" aria-live="assertive"></div>
-        <p id="dealnote" class="fine"></p>
         <section class="sheets">
           <div id="showcase"></div>
-          <h2>Tus cartones</h2>
-          <p class="fine" id="mark-help">Se tachan solos. Cuando cierres una fila o el cartón, cántalo abajo.</p>
           <div id="cards"></div>
         </section>
-        <section class="side">
-          <div id="auto"></div>
-          <p class="keys">Espacio saca bola. Si puedes cantar, el espacio canta.</p>
-          <button type="button" class="textbtn" id="board-toggle">Ver tablero</button>
-          <div id="board" class="board" hidden></div>
-          <div id="feed"></div>
-          <details class="people-box">
-            <summary id="people-sum">Jugadores</summary>
-            <ul class="people" id="players"></ul>
-          </details>
-          <div class="dock" id="dock"></div>
-        </section>
       </div>
+      <details class="more">
+        <summary>Opciones</summary>
+        <div id="auto"></div>
+        <div id="voice"></div>
+        <p class="fine" id="mark-help"></p>
+        <p class="keys">Espacio saca bola. Si puedes cantar, el espacio canta.</p>
+        <button type="button" class="textbtn" id="board-toggle">Ver tablero</button>
+        <div id="board" class="board" hidden></div>
+        <p class="eyebrow" id="people-sum">Jugadores</p>
+        <ul class="people" id="players"></ul>
+      </details>
+      <div class="dock" id="dock"></div>
     </div>`;
 }
 
@@ -643,6 +650,8 @@ function paintLobby() {
   if (pot) pot.innerHTML = potHtml();
   const people = document.getElementById('players');
   if (people) people.innerHTML = playersHtml();
+  const roster = document.getElementById('roster');
+  if (roster) roster.textContent = room.players.map((player) => player.name).join(' · ');
   const cards = document.getElementById('cards');
   if (cards) {
     cards.innerHTML = room.yourCards.length
@@ -802,9 +811,6 @@ function paintPlay() {
       : 'Se tachan solos. Cuando cierres una fila o el cartón, cántalo abajo.';
   }
   paintBoard();
-  const feed = document.getElementById('feed');
-  const notes = room.events.filter((text) => !/^sale el \d+$/i.test(text) && !/^ha salido el \d+$/i.test(text));
-  if (feed) feed.innerHTML = notes.length ? `<ul class="feed">${notes.map((text) => `<li>${esc(text)}</li>`).join('')}</ul>` : '';
   const sum = document.getElementById('people-sum');
   if (sum) sum.textContent = `Jugadores · ${room.players.length}`;
   const people = document.getElementById('players');
@@ -829,6 +835,21 @@ function applyScreen() {
     }
     return;
   }
+  if (room && room.game === 'crucigrama') {
+    screen = room.status === 'lobby' ? 'card-lobby' : 'card-table';
+    if (window.Mesas) Mesas.reset();
+    if (window.Ahorcado) Ahorcado.reset();
+    if (window.Crucigrama) Crucigrama.apply(room);
+    return;
+  }
+  if (window.Crucigrama) Crucigrama.reset();
+  if (room && room.game === 'ahorcado') {
+    screen = room.status === 'lobby' ? 'card-lobby' : 'card-table';
+    if (window.Mesas) Mesas.reset();
+    if (window.Ahorcado) Ahorcado.apply(room);
+    return;
+  }
+  if (window.Ahorcado) Ahorcado.reset();
   if (room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras')) {
     screen = room.status === 'lobby' ? 'card-lobby' : 'card-table';
     if (window.Mesas) Mesas.apply(room);
@@ -879,13 +900,20 @@ function joinCode(code) {
 
 function leaveWarning() {
   if (!room || room.status === 'lobby' || room.status === 'finished') return '';
-  const card = room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras';
+  if (room.game === 'crucigrama' && room.solo) return '¿Sales? Este crucigrama se queda a medias.';
+  const card = room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras' || room.game === 'ahorcado' || room.game === 'crucigrama';
   if (!card) return 'Si sales ahora pierdes los cartones de esta partida. ¿Sales?';
   const pot = room.pot || 0;
   const others = (room.players || []).filter((player) => !player.isYou && (room.game !== 'chinchon' || !player.eliminated));
   if (others.length <= 1) {
     const who = others[0] ? others[0].name : 'quien se queda';
     return `Si sales, ${who} se lleva el bote de ${pot} monedas. ¿Sales?`;
+  }
+  if (room.game === 'ahorcado' && room.youAreVerdugo) {
+    return `Si sales, se descubre la palabra y los demás se reparten el bote de ${pot} monedas. ¿Sales?`;
+  }
+  if (room.game === 'ahorcado') {
+    return `Si sales, dejas tu apuesta en la mesa. La partida sigue y el bote se queda en ${pot} monedas. ¿Sales?`;
   }
   if (room.game === 'figuras') {
     return `Si sales, dejas tu apuesta en la mesa. El bote sigue en ${pot} monedas y la partida continúa. ¿Sales?`;
@@ -1002,6 +1030,12 @@ socket.on('effect', (effect) => {
     confetti();
   }
   if (effect.type === 'escoba' || effect.type === 'close' || effect.type === 'slap') fanfare(false);
+  if (effect.type === 'hit') blip();
+  if (effect.type === 'miss') tone(196, 0, 0.16, 'sawtooth', 0.04);
+  if (effect.type === 'hanged') {
+    tone(146, 0, 0.28, 'triangle', 0.06);
+    tone(110, 0.16, 0.34, 'triangle', 0.05);
+  }
   if (effect.type === 'badslap') tone(196, 0, 0.18, 'sawtooth', 0.03);
 });
 
@@ -1019,6 +1053,8 @@ document.body.addEventListener('click', (event) => {
   }
   const target = event.target.closest('button, #bigcode');
   if (!target) return;
+  if (room && room.game === 'crucigrama' && window.Crucigrama && Crucigrama.handle(target)) return;
+  if (room && room.game === 'ahorcado' && window.Ahorcado && Ahorcado.handle(target)) return;
   if (room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras') && window.Mesas && Mesas.handle(target)) return;
   if (target.dataset.game) {
     gamePick = target.dataset.game;

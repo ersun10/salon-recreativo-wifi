@@ -1,12 +1,12 @@
 {
-  "name": "bingo-wifi",
+  "name": "salon-recreativo-wifi",
   "version": "1.0.0",
   "private": true,
-    "description": "Bingo, escoba, chinchón y sota, caballo y rey para jugar con los móviles de la misma WiFi",
+  "description": "Salón recreativo para jugar al bingo, la escoba, el chinchón, sota caballo y rey, el ahorcado y el crucigrama con los móviles de la misma WiFi",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node game.js && node escoba.js && node chinchon.js && node figuras.js"
+    "test": "node game.js && node escoba.js && node chinchon.js && node figuras.js && node ahorcado.js && node crucigrama.js"
   },
   "dependencies": {
     "express": "^4.21.2",

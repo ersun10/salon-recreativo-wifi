@@ -1,4 +1,4 @@
-// Bingo de salón. Arranque: npm start  →  http://localhost:4200
+// Salón recreativo WiFi. Arranque: npm start  →  http://localhost:42000
 
 const fs = require('fs');
 const http = require('http');
@@ -11,8 +11,10 @@ const { Room, PRICE, DAILY, MAX_CARDS, MAX_PLAYERS } = require('./game');
 const { EscobaRoom } = require('./escoba');
 const { ChinchonRoom } = require('./chinchon');
 const { FigurasRoom } = require('./figuras');
+const { AhorcadoRoom } = require('./ahorcado');
+const { CrucigramaRoom } = require('./crucigrama');
 
-const PORT = Number(process.env.PORT) || 4200;
+const PORT = Number(process.env.PORT) || 42000;
 const dataDir = path.join(__dirname, 'data');
 const walletFile = path.join(dataDir, 'wallets.json');
 const roomsFile = path.join(dataDir, 'rooms.json');
@@ -147,7 +149,11 @@ function restoreRooms() {
         ? ChinchonRoom.fromJSON(item)
         : item && item.game === 'figuras'
           ? FigurasRoom.fromJSON(item)
-          : Room.fromJSON(item);
+          : item && item.game === 'ahorcado'
+            ? AhorcadoRoom.fromJSON(item)
+            : item && item.game === 'crucigrama'
+              ? CrucigramaRoom.fromJSON(item)
+              : Room.fromJSON(item);
     if (room) {
       remember(room);
       settleTable(room);
@@ -232,6 +238,7 @@ function roomSummaries() {
     cards: typeof room.cardCount === 'function' ? room.cardCount() : 0,
     status: room.status === 'scoring' ? 'playing' : room.status,
     pot: room.pot || 0,
+    solo: !!room.solo,
   }));
 }
 
@@ -373,7 +380,7 @@ function syncFiguras(room) {
 const STAKE = 10;
 
 function isCardGame(room) {
-  return !!room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras');
+  return !!room && (room.game === 'escoba' || room.game === 'chinchon' || room.game === 'figuras' || room.game === 'ahorcado' || room.game === 'crucigrama');
 }
 
 function collectStake(room) {
@@ -640,7 +647,7 @@ io.on('connection', (socket) => {
     let code = makeCode();
     for (let i = 0; i < 20 && rooms.has(code); i++) code = makeCode();
     const kind = payload && payload.game;
-    const Factory = kind === 'escoba' ? EscobaRoom : kind === 'chinchon' ? ChinchonRoom : kind === 'figuras' ? FigurasRoom : Room;
+    const Factory = kind === 'escoba' ? EscobaRoom : kind === 'chinchon' ? ChinchonRoom : kind === 'figuras' ? FigurasRoom : kind === 'ahorcado' ? AhorcadoRoom : kind === 'crucigrama' ? CrucigramaRoom : Room;
     const room = new Factory(code, { id, name, socketId: socket.id, connected: true });
     remember(room);
     room.pushEvent(`${name} abre la sala`);
@@ -675,6 +682,7 @@ io.on('connection', (socket) => {
       return reply(ack, { ok: true });
     }
 
+    if (room.solo) return fail(ack, 'Esta sala es para jugar solo');
     const cap = room.maxPlayers || MAX_PLAYERS;
     if (room.players.size >= cap) return fail(ack, 'La sala está llena');
     if (isCardGame(room) && room.status !== 'lobby') {
@@ -756,7 +764,7 @@ io.on('connection', (socket) => {
     const ctx = must(socket, ack);
     if (!ctx) return;
     let staked = false;
-    if (isCardGame(ctx.room) && ctx.room.status === 'lobby') {
+    if (isCardGame(ctx.room) && ctx.room.status === 'lobby' && !ctx.room.solo) {
       const stake = collectStake(ctx.room);
       if (stake.error) return fail(ack, stake.error);
       staked = true;
@@ -886,6 +894,30 @@ io.on('connection', (socket) => {
     cardAct(socket, ack, 'figuras', (ctx) => ctx.room.mano(ctx.id));
   }));
 
+  socket.on('ahorcadoWord', safe((payload, ack) => {
+    cardAct(socket, ack, 'ahorcado', (ctx) => ctx.room.setWord(ctx.id, payload && payload.word, payload && payload.hint));
+  }));
+
+  socket.on('ahorcadoLetter', safe((payload, ack) => {
+    cardAct(socket, ack, 'ahorcado', (ctx) => ctx.room.guessLetter(ctx.id, payload && payload.letter));
+  }));
+
+  socket.on('ahorcadoSolve', safe((payload, ack) => {
+    cardAct(socket, ack, 'ahorcado', (ctx) => ctx.room.guessWord(ctx.id, payload && payload.word));
+  }));
+
+  socket.on('crucigramaMode', safe((payload, ack) => {
+    cardAct(socket, ack, 'crucigrama', (ctx) => ctx.room.setMode(ctx.id, !!(payload && payload.solo)));
+  }));
+
+  socket.on('crucigramaLetter', safe((payload, ack) => {
+    cardAct(socket, ack, 'crucigrama', (ctx) => ctx.room.typeLetter(ctx.id, payload && payload.r, payload && payload.c, payload && payload.letter));
+  }));
+
+  socket.on('crucigramaCheck', safe((_payload, ack) => {
+    cardAct(socket, ack, 'crucigrama', (ctx) => ctx.room.check(ctx.id));
+  }));
+
   socket.on('nextHand', safe((_payload, ack) => {
     const ctx = must(socket, ack);
     if (!ctx) return;
@@ -946,7 +978,7 @@ server.on('error', (err) => {
 server.listen(PORT, '0.0.0.0', () => {
   const urls = lanUrls();
   console.log('');
-  console.log('  Salón listo: bingo, escoba, chinchón y sota, caballo y rey');
+  console.log('  Salón listo: bingo, escoba, chinchón, sota caballo y rey, el ahorcado y el crucigrama');
   console.log(`  En este equipo:  http://localhost:${PORT}`);
   if (urls.length) {
     for (const url of urls) console.log(`  En el WiFi:      ${url}`);
@@ -954,6 +986,7 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log('  No aparece una IP de red. Conéctate al WiFi y reinicia.');
   }
   console.log('');
-  console.log('  Si el móvil no entra, permite Node.js en redes privadas cuando Windows lo pregunte.');
+  console.log(`  Abre el puerto ${PORT} en el router (TCP) hacia este ordenador para que entren los móviles.`);
+  console.log('  Si Windows pregunta, permite Node.js en redes privadas.');
   console.log('');
 });

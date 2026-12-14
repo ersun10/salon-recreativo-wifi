@@ -130,19 +130,20 @@
         </header>
         <p id="pot-line" class="pot-line"></p>
         <div id="away"></div>
-        <div id="voice"></div>
         <p class="eyebrow">${title} · toca el código para copiarlo</p>
         <h1 id="bigcode" class="roomcode">${esc(room.code)}</h1>
-        <label class="rename">Tu nombre
-          <input id="rename" maxlength="18" autocomplete="nickname" enterkeyhint="done" value="${esc(room.yourName || '')}">
-        </label>
-        <button type="button" class="btn btn-ghost" id="share">Compartir invitación</button>
-        <p class="fine" id="invite-url"></p>
-        <div id="lobby-options"></div>
-        <h2>En la mesa</h2>
         <ul class="seats" id="seats"></ul>
-        <div id="rules">${rules}</div>
-        <ul class="feed" id="feed"></ul>
+        <details class="more">
+          <summary>Opciones</summary>
+          <label class="rename">Tu nombre
+            <input id="rename" maxlength="18" autocomplete="nickname" enterkeyhint="done" value="${esc(room.yourName || '')}">
+          </label>
+          <button type="button" class="btn btn-ghost" id="share">Compartir invitación</button>
+          <p class="fine" id="invite-url"></p>
+          <div id="lobby-options"></div>
+          <div id="voice"></div>
+          <div id="rules">${rules}</div>
+        </details>
         <div class="dock" id="dock"></div>
       </div>`;
   }
@@ -161,15 +162,17 @@
         </header>
         <p id="pot-line" class="pot-line"></p>
         <div id="away"></div>
-        <div id="voice"></div>
         <div id="banner"></div>
-        <ul class="seats compact" id="seats"></ul>
         <section id="felt" class="felt"></section>
         <section class="sheets">
           <h2>Tu mano</h2>
           <div id="hand" class="hand"></div>
         </section>
-        <ul class="feed" id="feed"></ul>
+        <details class="more">
+          <summary>Opciones</summary>
+          <div id="voice"></div>
+          <ul class="seats compact" id="seats"></ul>
+        </details>
         <div class="dock" id="dock"></div>
       </div>`;
   }
@@ -213,8 +216,6 @@
   function paintLobby(room) {
     const seats = document.getElementById('seats');
     if (seats) seats.innerHTML = people(room);
-    const events = document.getElementById('feed');
-    if (events) events.innerHTML = feed(room);
     const invite = document.getElementById('invite-url');
     if (invite && typeof plainUrl === 'function' && typeof bestShare === 'function') {
       invite.textContent = plainUrl(bestShare());
@@ -276,8 +277,6 @@
     }
     const seats = document.getElementById('seats');
     if (seats) seats.innerHTML = people(room);
-    const events = document.getElementById('feed');
-    if (events) events.innerHTML = feed(room);
     const hand = sorted(room.yourHand);
     if (pick && !hand.includes(pick)) pick = null;
     const feltHtml = (room.status === 'scoring' || room.status === 'finished')
@@ -338,8 +337,6 @@
     }
     const seats = document.getElementById('seats');
     if (seats) seats.innerHTML = people(room);
-    const events = document.getElementById('feed');
-    if (events) events.innerHTML = feed(room);
     const hand = sorted(room.yourHand);
     if (pick && !hand.includes(pick)) pick = null;
     const feltHtml = (room.status === 'scoring' || room.status === 'finished') ? chinchonReport(room) : chinchonFelt(room);
@@ -416,8 +413,6 @@
     }
     const seats = document.getElementById('seats');
     if (seats) seats.innerHTML = people(room);
-    const events = document.getElementById('feed');
-    if (events) events.innerHTML = feed(room);
     const heading = document.querySelector('.sheets h2');
     if (heading) heading.textContent = 'Tus cartas';
     const pile = (room.pile || []).map((id) => face(id, { static: true })).join('');
@@ -452,8 +447,7 @@
       return '<button type="button" class="btn btn-bingo" id="mano">¡Mano!</button>';
     }
     if (room.phase === 'gap') {
-      const wait = room.pileCount ? '<button type="button" class="btn btn-ghost" id="mano">Poner la mano</button>' : '';
-      return `<p class="hint">La palabra no cambia hasta que se destapa. Ahora pasa a la siguiente.</p>${wait}`;
+      return room.pileCount ? '<button type="button" class="btn btn-ghost" id="mano">Poner la mano</button>' : '<p class="hint">Siguiente palabra…</p>';
     }
     const turn = room.yourTurn
       ? '<button type="button" class="btn btn-gold" id="flip">Destapar</button>'
