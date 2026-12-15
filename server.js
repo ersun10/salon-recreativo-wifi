@@ -4,9 +4,11 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const express = require('express');
 const QRCode = require('qrcode');
 const { Server } = require('socket.io');
+const { createAuth } = require('./auth');
 const { Room, PRICE, DAILY, MAX_CARDS, MAX_PLAYERS } = require('./game');
 const { EscobaRoom } = require('./escoba');
 const { ChinchonRoom } = require('./chinchon');
@@ -15,6 +17,12 @@ const { AhorcadoRoom } = require('./ahorcado');
 const { CrucigramaRoom } = require('./crucigrama');
 
 const PORT = Number(process.env.PORT) || 42000;
+const PUBLIC_URL = cleanOrigin(process.env.PUBLIC_URL);
+const EXTRA_URLS = String(process.env.EXTRA_URLS || '')
+  .split(',')
+  .map(cleanOrigin)
+  .filter(Boolean);
+const AUTH_PASSWORD = process.env.AUTH_PASSWORD || 'family';
 const dataDir = path.join(__dirname, 'data');
 const walletFile = path.join(dataDir, 'wallets.json');
 const roomsFile = path.join(dataDir, 'rooms.json');
@@ -38,6 +46,40 @@ function loadJson(file, fallback) {
 
 function ensureDataDir() {
   fs.mkdirSync(dataDir, { recursive: true });
+}
+
+function cleanOrigin(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (url.username || url.password || url.search || url.hash) return '';
+    if (url.pathname !== '/' && url.pathname !== '') return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+function authSecret() {
+  const fromEnv = String(process.env.AUTH_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  const file = path.join(dataDir, '.auth-secret');
+  try {
+    const saved = fs.readFileSync(file, 'utf8').trim();
+    if (saved) return saved;
+  } catch {
+    // still not created
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  try {
+    ensureDataDir();
+    fs.writeFileSync(file, generated, { mode: 0o600 });
+  } catch (err) {
+    console.error('No se ha podido guardar el secreto de sesión:', err.message);
+  }
+  return generated;
 }
 
 function saveWalletsNow() {
@@ -183,6 +225,8 @@ function lanIPs() {
 }
 
 function defaultRouteIPv4() {
+  // `route print` es de Windows; en Linux/la Raspberry no hace falta para nada.
+  if (process.platform !== 'win32') return null;
   try {
     const output = require('child_process').execSync('route print -4', { encoding: 'utf8' });
     let best = null;
@@ -214,19 +258,32 @@ function lanUrls() {
   return (primary && ips.includes(primary) ? [primary] : chosen.slice(0, 1)).map((ip) => `http://${ip}:${PORT}`);
 }
 
-function allowedUrl(target) {
+function shareUrls() {
+  if (PUBLIC_URL) return [PUBLIC_URL, ...EXTRA_URLS];
+  return lanUrls();
+}
+
+function allowedUrl(target, req) {
   let url;
   try {
     url = new URL(target);
   } catch {
     return false;
   }
-  if (url.protocol !== 'http:') return false;
-  if (url.port !== String(PORT)) return false;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
   if (url.username || url.password || url.search || url.hash) return false;
   if (url.pathname !== '/' && url.pathname !== '') return false;
-  const host = url.hostname;
-  return host === 'localhost' || host === '127.0.0.1' || lanIPs().includes(host);
+  const allowed = new Set([
+    `http://localhost:${PORT}`,
+    `http://127.0.0.1:${PORT}`,
+    ...shareUrls(),
+    ...lanUrls(),
+  ]);
+  if (req && req.headers.host) {
+    const proto = req.protocol === 'https' ? 'https' : 'http';
+    allowed.add(`${proto}://${req.headers.host}`);
+  }
+  return allowed.has(url.origin);
 }
 
 function roomSummaries() {
@@ -539,11 +596,33 @@ function safe(handler) {
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { pingInterval: 15000, pingTimeout: 30000 });
+const auth = createAuth({
+  password: AUTH_PASSWORD,
+  secret: authSecret(),
+  cookieSecure: PUBLIC_URL.startsWith('https://'),
+});
+
+io.use(auth.socketMiddleware);
+io.engine.use((req, res, next) => {
+  if (auth.isAuthenticated(req)) return next();
+  res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end('No autorizado');
+});
+
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use(auth.router);
+app.use(auth.middleware);
 
 app.get('/api/info', (_req, res) => {
   res.json({
     port: PORT,
-    urls: lanUrls(),
+    urls: shareUrls(),
     price: PRICE,
     daily: DAILY,
     maxCards: MAX_CARDS,
@@ -553,7 +632,7 @@ app.get('/api/info', (_req, res) => {
 app.get('/api/qr.svg', async (req, res) => {
   try {
     const target = String(req.query.u || '');
-    if (!allowedUrl(target)) return res.status(400).end();
+    if (!allowedUrl(target, req)) return res.status(400).end();
     const svg = await QRCode.toString(target, {
       type: 'svg',
       margin: 1,
@@ -976,17 +1055,20 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  const urls = lanUrls();
+  const shared = shareUrls();
   console.log('');
   console.log('  Salón listo: bingo, escoba, chinchón, sota caballo y rey, el ahorcado y el crucigrama');
   console.log(`  En este equipo:  http://localhost:${PORT}`);
-  if (urls.length) {
-    for (const url of urls) console.log(`  En el WiFi:      ${url}`);
-  } else {
-    console.log('  No aparece una IP de red. Conéctate al WiFi y reinicia.');
+  if (PUBLIC_URL) {
+    console.log(`  En internet:     ${PUBLIC_URL}`);
+    for (const url of EXTRA_URLS) console.log(`  También:         ${url}`);
+  } else if (shared.length) {
+    for (const url of shared) console.log(`  En la red:       ${url}`);
   }
+  console.log('  Acceso protegido con contraseña.');
   console.log('');
-  console.log(`  Abre el puerto ${PORT} en el router (TCP) hacia este ordenador para que entren los móviles.`);
-  console.log('  Si Windows pregunta, permite Node.js en redes privadas.');
+  if (!PUBLIC_URL) {
+    console.log(`  Abre el puerto ${PORT} en el router (TCP) hacia este ordenador para que entren desde fuera.`);
+  }
   console.log('');
 });

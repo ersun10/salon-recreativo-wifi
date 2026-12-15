@@ -453,7 +453,7 @@ function paintRules() {
     <details class="rules">
       <summary>Cómo se juega</summary>
       <ol>
-        <li>Quien esté en el mismo WiFi abre la dirección de arriba.</li>
+        <li>Quien quiera jugar abre la dirección de arriba.</li>
         <li>Elige un juego. Una persona crea la sala y el resto entra con el código, o tocando la sala en la lista.</li>
         ${games[gamePick] || games.bingo}
       </ol>
@@ -465,7 +465,7 @@ function paintShare() {
   const el = document.getElementById('share-url');
   if (el) {
     const known = (info.urls && info.urls.length) || (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1');
-    el.textContent = known ? plainUrl(url) : 'Buscando la dirección del WiFi…';
+    el.textContent = known ? plainUrl(url) : 'Buscando la dirección del salón…';
   }
   const img = document.getElementById('qr');
   if (img && url) {
@@ -511,7 +511,7 @@ function mountHome() {
   document.getElementById('app').innerHTML = `
     <div class="screen">
       <header class="hero">
-        <p class="eyebrow">Misma WiFi · sala con código</p>
+        <p class="eyebrow">En línea · sala con código</p>
         <h1>Salón</h1>
         <p class="lede">Bingo, baraja y palabras para los móviles de casa.</p>
         <p class="balance" data-balance>…</p>
@@ -535,7 +535,7 @@ function mountHome() {
           <button type="button" class="btn btn-ghost" id="join">Entrar</button>
         </div>
       </section>
-      <h2>Salas en esta WiFi</h2>
+      <h2>Salas abiertas</h2>
       <div id="room-list"></div>
       <section class="sharebox">
         <p class="eyebrow">Abrid esto en el móvil</p>
@@ -545,6 +545,9 @@ function mountHome() {
         <p id="extra-urls" class="fine"></p>
       </section>
       <div id="rules"></div>
+      <form class="logout" method="post" action="/logout">
+        <button type="submit">Cerrar sesión</button>
+      </form>
     </div>`;
   paintRules();
 }
@@ -759,7 +762,7 @@ function paintOwnCards() {
       if (n != null) {
         cell.classList.toggle('markable', byHand);
         cell.classList.toggle('on', byHand ? marked.has(n) : called.has(n));
-        cell.classList.toggle('hot', n === room.lastBall && called.has(n) && !(byHand && marked.has(n)));
+        cell.classList.toggle('hot', !byHand && n === room.lastBall && called.has(n));
       }
       const openLine = !byHand && !!(meta && meta.rows.includes(row) && !room.linea);
       const wonLine = !!(room.linea && room.linea.playerId === room.yourId && room.linea.cardId === carton.dataset.id && room.linea.row === row);
@@ -935,7 +938,7 @@ function leaveRoom() {
 async function shareInvite() {
   if (!room) return;
   const label = GAME_NAME[room.game] || 'Bingo';
-  const text = `${label} en el WiFi\n${bestShare()}\nCódigo: ${room.code}`;
+  const text = `${label} en el salón\n${bestShare()}\nCódigo: ${room.code}`;
   if (navigator.share) {
     try {
       await navigator.share({ title: label, text });
@@ -953,6 +956,13 @@ if (typeof io !== 'function') {
 }
 
 const socket = io();
+
+socket.on('connect_error', (err) => {
+  if (err && err.message === 'unauthorized') {
+    socket.close();
+    location.href = '/login';
+  }
+});
 
 socket.on('connect', () => {
   net.hidden = true;
@@ -1155,6 +1165,10 @@ setInterval(() => {
 async function loadInfo() {
   try {
     const res = await fetch('/api/info');
+    if (res.status === 401) {
+      location.href = '/login';
+      return;
+    }
     info = await res.json();
   } catch {
     info = {};

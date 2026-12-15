@@ -1,0 +1,24 @@
+services:
+  salon:
+    build:
+      context: .
+    image: salon-recreativo:local
+    container_name: salon-recreativo
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      PORT: 42000
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-family}
+      AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required in .env}
+      PUBLIC_URL: ${PUBLIC_URL:-http://rj45.freedynamicdns.org:5555}
+      EXTRA_URLS: ${EXTRA_URLS:-}
+    ports:
+      - "5555:42000"
+    volumes:
+      - ./data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

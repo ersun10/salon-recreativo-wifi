@@ -1,6 +1,6 @@
 # Salón recreativo WiFi
 
-Proyecto `salon-recreativo-wifi`. Bingo, escoba, chinchón, sota caballo y rey, el ahorcado y el crucigrama para jugar con los móviles. Una persona arranca el servidor en el ordenador de casa; el resto entra con la dirección que aparece en pantalla o con el código de la sala.
+Proyecto `salon-recreativo-wifi`. Bingo, escoba, chinchón, sota caballo y rey, el ahorcado y el crucigrama para jugar con los móviles. Una persona arranca el servidor; el resto entra con la dirección que aparece en pantalla o con el código de la sala. Se puede usar en la WiFi de casa o publicarlo en Internet desde una Raspberry Pi con Docker y contraseña.
 
 La web está pensada para la pantalla del móvil. En el teléfono solo hace falta el navegador.
 
@@ -12,7 +12,7 @@ En el ordenador que hace de servidor:
 2. **Git**, si vas a clonar el repositorio. También vale descargar el ZIP desde GitHub y descomprimirlo.
 3. Un navegador en ese ordenador y otro en cada móvil.
 
-Docker no hace falta. Tampoco una base de datos, Python, Java ni un compilador. El proyecto no se compila: es JavaScript y Node ejecuta `server.js` directamente.
+Para jugar en la WiFi no hace falta Docker. Para el servidor en producción (Raspberry Pi, acceso desde Internet) hay un `Dockerfile` y un `docker-compose.yml`. Tampoco hace falta una base de datos, Python, Java ni un compilador. El proyecto no se compila: es JavaScript y Node ejecuta `server.js` directamente.
 
 `npm install` descarga las tres librerías del servidor: Express, Socket.io y el generador del código QR. Las partidas y las monedas se guardan en la carpeta `data/`, que se crea sola al arrancar y no se sube al repositorio.
 
@@ -46,6 +46,18 @@ Esa dirección se puede copiar o abrir con el código QR de la pantalla de inici
 Es necesario abrir el puerto **42000** en el router para que se conecten los móviles. El reenvío es TCP, hacia la IP del ordenador donde corre el servidor. El servidor está creado para utilizar ese puerto.
 
 Cuando Windows pregunte, permite Node.js en redes privadas.
+
+## Acceso desde Internet (Raspberry Pi)
+
+La instalación de producción usa Docker y una contraseña única:
+
+- `docker compose up -d --build` levanta el salón en el puerto **5555** de la Raspberry (dentro del contenedor escucha en 42000).
+- La contraseña se configura en `.env` con `AUTH_PASSWORD` (en producción: `family`).
+- `PUBLIC_URL=http://rj45.freedynamicdns.org:5555` hace que el QR y la invitación usen la dirección pública.
+- En el router hay que reenviar **TCP 5555** externo a **192.168.1.75:5555**.
+- La web, la API y Socket.IO exigen sesión; sin ella se redirige a `/login`.
+
+Guía completa de instalación, operación y copias de seguridad: [DEPLOY.md](DEPLOY.md).
 
 ## Cómo se juega
 

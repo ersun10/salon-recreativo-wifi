@@ -86,6 +86,15 @@ body[data-screen="mesa"] .screen { padding-bottom: 108px; }
 }
 .panel { display: flex; flex-direction: column; gap: 10px; }
 .sharebox { margin-top: 22px; text-align: center; }
+.logout { margin-top: 26px; text-align: center; }
+.logout button {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 0;
+}
+.logout button:hover { color: var(--cream); }
 label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 input {
   width: 100%;
