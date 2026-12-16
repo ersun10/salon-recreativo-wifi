@@ -287,16 +287,19 @@ function allowedUrl(target, req) {
 }
 
 function roomSummaries() {
-  return [...rooms.values()].map((room) => ({
-    code: room.code,
-    game: room.game || 'bingo',
-    hostName: room.players.get(room.hostId)?.name || '',
-    players: room.players.size,
-    cards: typeof room.cardCount === 'function' ? room.cardCount() : 0,
-    status: room.status === 'scoring' ? 'playing' : room.status,
-    pot: room.pot || 0,
-    solo: !!room.solo,
-  }));
+  return [...rooms.values()]
+    .filter((room) => room.status !== 'finished')
+    .map((room) => ({
+      code: room.code,
+      game: room.game || 'bingo',
+      hostName: room.players.get(room.hostId)?.name || '',
+      players: room.players.size,
+      maxPlayers: Number(room.maxPlayers) || MAX_PLAYERS,
+      cards: typeof room.cardCount === 'function' ? room.cardCount() : 0,
+      status: room.status === 'scoring' ? 'playing' : room.status,
+      pot: room.pot || 0,
+      solo: !!room.solo,
+    }));
 }
 
 function emitRoomList() {
@@ -936,6 +939,7 @@ io.on('connection', (socket) => {
     const result = run(ctx);
     if (!result || result.error) return fail(ack, (result && result.error) || 'No se ha podido');
     if (result.effect) io.to(ctx.room.code).emit('effect', { type: result.effect });
+    if (result.effectSelf) socket.emit('effect', { type: result.effectSelf });
     settleTable(ctx.room);
     syncFiguras(ctx.room);
     emitRoom(ctx.room);

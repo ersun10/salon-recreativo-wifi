@@ -441,9 +441,9 @@ function paintRules() {
       <li>Si coincide, todos ponen la mano: el último se lleva el montón. Si la pones cuando no toca, también te lo llevas.</li>
       <li>Gana quien se queda sin cartas. Cada jugador apuesta 10 monedas y quien gana se lleva el bote.</li>`,
     ahorcado: `
-      <li>De 2 a 4. Una persona piensa una palabra y los demás dicen letras por turnos. La E vale para la É. La Ñ es distinta.</li>
-      <li>Si la letra está, sale en todos sus sitios. Si no, se dibuja una parte del muñeco. A los seis fallos queda colgado.</li>
-      <li>Quien completa la palabra se lleva el bote. Si se cuelga, se lo lleva quien la pensó. Cada uno apuesta 10 monedas.</li>`,
+      <li>De 2 a 6. Una persona piensa una palabra y los demás la adivinan a la vez, cada uno con sus letras y su muñeco. La E vale para la É. La Ñ es distinta.</li>
+      <li>Di letras cuando quieras, sin esperar turno. Si la letra está, sale en tu tablero; si no, se dibuja una parte de tu muñeco. A los seis fallos tu muñeco queda colgado y dejas de adivinar esa ronda.</li>
+      <li>El primero que completa la palabra se lleva el bote. Si todos cuelgan su muñeco, se lo lleva quien la pensó. En la ronda siguiente piensa la siguiente persona por orden de entrada. Cada uno apuesta 10 monedas.</li>`,
     crucigrama: `
       <li>Un crucigrama de verdad: casillas negras, números y pistas. Toca una casilla y escribe. Tócala otra vez para pasar de horizontal a vertical.</li>
       <li>Puedes jugar solo, sin apostar, y comprobar las letras. Entre dos se juega el mismo crucigrama, cada uno el suyo, y no ves lo que escribe el otro.</li>
@@ -486,22 +486,26 @@ function paintShare() {
 function paintRoomList() {
   const root = document.getElementById('room-list');
   if (!root) return;
-  if (!openRooms.length) {
-    root.innerHTML = '<p class="fine">Nadie ha abierto sala todavía. Crea la primera.</p>';
+  const visible = (openRooms || []).filter((item) => item.status !== 'finished');
+  if (!visible.length) {
+    root.innerHTML = '<p class="fine">No hay salas abiertas ahora mismo. Crea la primera.</p>';
     return;
   }
-  root.innerHTML = openRooms.map((item) => {
-    const state = item.status === 'playing' ? 'En juego' : item.status === 'finished' ? 'Terminada' : 'Esperando';
+  root.innerHTML = visible.map((item) => {
+    const state = item.status === 'playing' ? 'En juego' : 'Esperando';
     const people = item.players === 1 ? 'jugador' : 'jugadores';
+    const cap = Number(item.maxPlayers) || 0;
+    const full = cap > 0 && item.players >= cap;
     const cardWord = item.cards === 1 ? 'cartón' : 'cartones';
     const game = GAME_NAME[item.game] || 'Bingo';
     const alone = item.solo ? ' · solo' : '';
+    const seats = cap > 0 ? ` · ${item.players}/${cap} ${people}` : ` · ${item.players} ${people}`;
     const detail = item.game && item.game !== 'bingo'
-      ? `${esc(item.hostName)} · ${item.players} ${people}${alone}`
-      : `${esc(item.hostName)} · ${item.players} ${people} · ${item.cards} ${cardWord}`;
+      ? `${esc(item.hostName)}${seats}${alone}`
+      : `${esc(item.hostName)}${seats} · ${item.cards} ${cardWord}`;
     return `
-      <button type="button" class="roomrow" data-join="${esc(item.code)}">
-        <span class="rowtop"><b>${esc(item.code)}</b><span class="pill">${game} · ${state}</span></span>
+      <button type="button" class="roomrow ${full ? 'full' : 'open'}" data-join="${esc(item.code)}">
+        <span class="rowtop"><b>${esc(item.code)}</b><span class="pill">${game} · ${state}${full ? ' · llena' : ''}</span></span>
         <span class="fine">${detail}</span>
       </button>`;
   }).join('');

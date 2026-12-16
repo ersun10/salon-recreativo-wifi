@@ -1,4 +1,4 @@
-// Pantalla de el ahorcado. El bingo y las cartas siguen en sus sitios.
+// Pantalla de el ahorcado. Cada adivinador tiene su tablero y su muñeco.
 
 (function hangmanApp() {
   const ROWS = ['ABCDEFG', 'HIJKLMN', 'ÑOPQRST', 'UVWXYZ'];
@@ -59,15 +59,15 @@
 
   function recentHtml(room) {
     const said = room.said || [];
-    if (!said.length) return '<p class="hang-recent empty">Todavía no se ha dicho ninguna</p>';
-    return `<p class="hang-recent"><span class="recent-label">Últimas</span>${said.map((item) => `
+    if (!said.length) return '<p class="hang-recent empty">Todavía no has dicho ninguna letra</p>';
+    return `<p class="hang-recent"><span class="recent-label">Tus letras</span>${said.map((item) => `
       <span class="said ${item.hit ? 'hit' : 'miss'}">${esc(item.letter)}</span>
     `).join('')}</p>`;
   }
 
   function keysHtml(room) {
     const used = new Set(room.used || []);
-    const mine = !!room.yourTurn;
+    const mine = !!room.canGuess;
     return `<div class="hang-keys">${ROWS.map((row) => [...row].map((letter) => {
       const said = used.has(letter);
       const hit = said && (room.said || []).some((item) => item.letter === letter && item.hit);
@@ -138,11 +138,11 @@
 
   function rules() {
     return `<details class="rules"><summary>Cómo se juega al ahorcado</summary><ol>
-      <li>De 2 a 4 jugadores. Quien abre la sala piensa la primera palabra. En la siguiente le toca a quien entró después, y así se turnan.</li>
+      <li>De 2 a 6 jugadores. Quien abre la sala piensa la primera palabra. En la ronda siguiente piensa la siguiente persona por orden de entrada, y así se turnan el papel de verdugo.</li>
       <li>Una sola palabra, de 3 a 14 letras. Puede llevar una pista. La E vale también para la É. La Ñ es otra letra.</li>
-      <li>Los demás dicen una letra por turno. Si está, sale en todos sus sitios. Si no está, se dibuja una parte: cabeza, cuerpo, brazo izquierdo, brazo derecho, pierna izquierda y pierna derecha.</li>
-      <li>En tu turno puedes decir la palabra entera. Si no es, cuenta como un fallo.</li>
-      <li>Quien completa la palabra se lleva el bote. Si el muñeco se cuelga, se lo lleva quien la pensó.</li>
+      <li>Los demás adivinan a la vez, cada uno con sus propias letras y su propio muñeco. No hay turnos: di una letra cuando quieras. Si está, sale en los sitios de tu tablero. Si no está, se dibuja una parte de tu muñeco: cabeza, cuerpo, brazo izquierdo, brazo derecho, pierna izquierda y pierna derecha.</li>
+      <li>En cualquier momento puedes decir la palabra entera. Si no es, suma un fallo a tu muñeco. A los seis fallos tu muñeco queda colgado y ya no adivinas en esa ronda.</li>
+      <li>El primero que completa la palabra se lleva el bote y la ronda termina. Si todos cuelgan su muñeco, se lo lleva quien la pensó.</li>
       <li>Cada jugador apuesta 10 monedas. Si te vas y solo queda una persona, se lleva el bote. Si se va quien pensó la palabra, se descubre y los demás se la reparten. Si se va alguien que adivinaba y quedáis más, deja su apuesta y la partida sigue.</li>
     </ol></details>`;
   }
@@ -150,11 +150,17 @@
   function seats(room) {
     return (room.players || []).map((player) => {
       const bits = [];
-      if (player.isVerdugo) bits.push('piensa');
-      if (player.isTurn) bits.push('turno');
+      if (player.isVerdugo) {
+        bits.push(room.status === 'playing' && room.phase === 'think' ? 'pensando' : 'piensa');
+      } else if (player.out) {
+        bits.push('colgado');
+      } else if (room.status === 'playing' && room.phase === 'guess') {
+        bits.push(`${player.misses || 0}/6 fallos`);
+      }
       if (player.isHost) bits.push('anfitrión');
+      if (player.won) bits.push('gana la ronda');
       if (!player.connected) bits.push('desconectado');
-      return `<li class="seat${player.isTurn ? ' turn' : ''}${player.isYou ? ' you' : ''}">
+      return `<li class="seat${player.isYou ? ' you' : ''}${player.out ? ' out' : ''}">
         <span class="seat-top"><b>${esc(player.name)}</b></span>
         <span class="fine">${esc(bits.join(' · '))}</span>
       </li>`;
@@ -179,8 +185,9 @@
       }
       return `<p class="hint">${esc(room.verdugoName)} está pensando la palabra</p>`;
     }
-    if (room.youAreVerdugo) return '<p class="hint">Ellos dicen las letras</p>';
-    if (solving && room.yourTurn) {
+    if (room.youAreVerdugo) return '<p class="hint">Ellos adivinan a la vez, cada uno con su muñeco</p>';
+    if (room.youAreOut) return '<p class="hint">Tu muñeco está colgado. Mira a los demás</p>';
+    if (solving && room.canGuess) {
       return `
         <label class="hang-field">La palabra entera
           <input id="solve-word" maxlength="14" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="done">
@@ -190,23 +197,16 @@
           <button type="button" class="btn btn-gold" id="solve-send">Decirla</button>
         </div>`;
     }
-    const hint = room.yourTurn
-      ? '<p class="hint">Di una letra</p>'
-      : `<p class="hint">Turno de ${esc(turnName(room))}</p>`;
-    const solve = room.yourTurn ? '<button type="button" class="btn btn-ghost" id="solve">La digo</button>' : '';
+    const hint = room.canGuess ? '<p class="hint">Di una letra cuando quieras</p>' : '<p class="hint">Espera…</p>';
+    const solve = room.canGuess ? '<button type="button" class="btn btn-ghost" id="solve">La digo</button>' : '';
     return `${hint}${keysHtml(room)}${solve}`;
-  }
-
-  function turnName(room) {
-    const player = (room.players || []).find((item) => item.id === room.turnId);
-    return player ? player.name : room.verdugoName || '';
   }
 
   function paintLobby(room) {
     const list = document.getElementById('seats');
     if (list) list.innerHTML = seats(room);
     const role = document.getElementById('role-line');
-    if (role) role.textContent = `La palabra la piensa ${room.verdugoName}. Los demás la adivinan.`;
+    if (role) role.textContent = `La palabra la piensa ${room.verdugoName}. Los demás adivinan a la vez, cada uno con su muñeco.`;
     const invite = document.getElementById('invite-url');
     if (invite && typeof plainUrl === 'function' && typeof bestShare === 'function') {
       invite.textContent = plainUrl(bestShare());
@@ -229,24 +229,33 @@
     if (line) {
       if (room.status === 'finished') line.textContent = 'Partida terminada';
       else if (room.phase === 'think') line.textContent = room.youAreVerdugo ? 'Piensa la palabra' : `${room.verdugoName} piensa`;
-      else line.textContent = room.yourTurn ? 'Te toca' : `Turno de ${turnName(room)}`;
+      else if (room.youAreVerdugo) line.textContent = 'Tu palabra';
+      else if (room.youAreOut) line.textContent = 'Muñeco colgado';
+      else line.textContent = 'Adivina la palabra';
     }
     const list = document.getElementById('seats');
     if (list) list.innerHTML = seats(room);
-    const hanged = room.misses >= 6;
-    fill('gallows', gallows(room.misses || 0, hanged), `${room.misses}|${room.status}`);
+    const hanged = room.youAreOut || (room.misses || 0) >= 6;
+    if (room.youAreVerdugo) fill('gallows', '', `none|${room.status}|${room.phase}`);
+    else fill('gallows', gallows(room.misses || 0, hanged), `${room.misses}|${hanged}|${room.status}`);
     const caption = document.getElementById('hang-caption');
     if (caption) {
-      caption.textContent = room.youAreVerdugo && room.phase !== 'think' ? 'Tu palabra' : (room.hint ? '' : 'La palabra');
+      if (room.status === 'finished') caption.textContent = 'La palabra';
+      else if (room.youAreVerdugo) caption.textContent = room.phase === 'think' ? '' : 'Tu palabra';
+      else caption.textContent = room.hint ? '' : 'La palabra';
     }
-    fill('hang-word', wordHtml(room), `${(room.slots || []).map((slot) => slot.t).join('|')}|${room.phase}`);
+    fill('hang-word', wordHtml(room), `${(room.slots || []).map((slot) => slot.t).join('|')}|${room.phase}|${room.status}`);
     const hint = document.getElementById('hang-hint');
     if (hint) hint.textContent = room.hint ? `Pista: ${room.hint}` : '';
-    fill('hang-recent', recentHtml(room), `${(room.said || []).map((item) => item.letter + (item.hit ? 1 : 0)).join('')}`);
+    if (room.youAreVerdugo) {
+      fill('hang-recent', '', `none|${room.said ? room.said.length : 0}`);
+    } else {
+      fill('hang-recent', recentHtml(room), `${(room.said || []).map((item) => item.letter + (item.hit ? 1 : 0)).join('')}`);
+    }
     const note = document.getElementById('hang-note');
-    if (note) note.textContent = room.phase === 'guess' ? (room.note || '') : (room.status === 'finished' ? (room.note || '') : '');
-    if (!room.yourTurn) solving = false;
-    fill('dock', dock(room), `${room.status}|${room.phase}|${room.yourTurn}|${room.youAreVerdugo}|${solving}|${(room.used || []).join('')}|${room.turnId}|${room.prizeText}|${room.note}`);
+    if (note) note.textContent = room.note || '';
+    if (!room.canGuess) solving = false;
+    fill('dock', dock(room), `${room.status}|${room.phase}|${room.canGuess}|${room.youAreVerdugo}|${room.youAreOut}|${solving}|${(room.used || []).join('')}|${room.verdugoName}|${room.prizeText}|${room.note}`);
   }
 
   function paintPot(room) {
@@ -284,7 +293,7 @@
   function handle(target) {
     if (!live || live.game !== 'ahorcado') return false;
     if (target.dataset.letter) {
-      if (target.disabled || !live.yourTurn) return true;
+      if (target.disabled || !live.canGuess) return true;
       ask('ahorcadoLetter', { letter: target.dataset.letter });
       return true;
     }
@@ -336,7 +345,7 @@
       solving = false;
       return;
     }
-    if (live.phase !== 'guess' || !live.yourTurn) return;
+    if (live.phase !== 'guess' || !live.canGuess) return;
     if (event.target.matches('input, textarea')) return;
     if (solving) return;
     const letter = String(event.key || '').toLocaleUpperCase('es');

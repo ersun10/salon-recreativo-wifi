@@ -32,6 +32,22 @@ El comando `docker compose` se puede usar sin `sudo` si el usuario está en el g
 La carpeta `data/` se monta dentro del contenedor y guarda las salas, las monedas y
 `wallets.json`. No se pierde al reconstruir la imagen.
 
+## Actualizar la aplicación
+
+La Raspberry no tiene un clon de Git: el código está en `/opt/salon-recreativo` y los
+datos en `data/`, fuera de la imagen. Para pasar una versión nueva sin tocar los datos
+ni el `.env`, desde la carpeta del proyecto en el equipo de desarrollo:
+
+```bash
+git archive --format=tar -o salon.tar HEAD
+scp salon.tar rj45@192.168.1.75:/tmp/salon.tar
+ssh rj45@192.168.1.75 'cd /opt/salon-recreativo && ./deploy/backup.sh && tar -xf /tmp/salon.tar -C /opt/salon-recreativo && docker compose up -d --build'
+```
+
+`git archive` solo incluye los archivos versionados, así que no pisa `data/` ni `.env`.
+La copia de seguridad se hace antes de extraer el código nuevo. Después se reconstruye
+la imagen y se reinicia solo el contenedor del salón.
+
 ## Operación diaria
 
 ```bash
@@ -98,4 +114,15 @@ Cambiar `AUTH_SECRET` invalida las sesiones abiertas (habrá que volver a entrar
 ```bash
 curl -I http://127.0.0.1:5555/                 # 302 a /login sin sesión
 curl -s http://127.0.0.1:5555/healthz          # ok
+curl -s http://127.0.0.1:5556/api/health       # estado de Sun CV Creator
 ```
+
+En la Raspberry conviven dos aplicaciones:
+
+| Aplicación | Contenedor | Puerto | Comprobación |
+| --- | --- | --- | --- |
+| Salón recreativo (Bingo) | `salon-recreativo` | 5555 | `/healthz` |
+| Web CV (Sun CV Creator) | `sun-cv-creator-app-1` | 5556 | `/api/health` |
+
+`docker ps` tiene que mostrar los dos contenedores como `healthy` y con pocos o ningún
+reinicio.

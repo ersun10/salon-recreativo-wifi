@@ -197,6 +197,14 @@ input {
   background: rgba(0, 0, 0, .18);
   min-height: 0;
 }
+.roomrow.open {
+  background: rgba(28, 138, 82, .28);
+  border: 1px solid #3aa66b;
+}
+.roomrow.full {
+  background: rgba(150, 36, 36, .32);
+  border: 1px solid #c25a5a;
+}
 .rowtop { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; }
 .roomrow b { font-size: 24px; letter-spacing: .14em; color: var(--gold); font-weight: 700; }
 .pill { font-size: 12px; color: var(--muted); }

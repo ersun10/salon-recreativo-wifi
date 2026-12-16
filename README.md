@@ -64,7 +64,8 @@ Guía completa de instalación, operación y copias de seguridad: [DEPLOY.md](DE
 1. Quien esté en la red abre la dirección del servidor.
 2. Escribe su nombre y elige un juego.
 3. Una persona crea la sala. El resto entra con el código de cuatro caracteres, o tocando la sala en la lista. También se puede compartir la invitación.
-4. El anfitrión empieza la partida. Al terminar puede abrir otra.
+4. El anfitrión empieza la partida. Al terminar puede abrir otra. Las salas terminadas dejan de aparecer en la lista de la página principal.
+5. En la lista, las salas con huecos se ven en verde y las que están llenas en rojo. El color se actualiza en cuanto alguien entra o sale de la sala.
 
 Cada navegador guarda quién eres. Si se corta la conexión, al volver entras en la misma sala. `localhost` y `127.0.0.1` cuentan como dos jugadores distintos.
 
@@ -95,7 +96,7 @@ En el bingo, la línea se lleva el 30 % del bote (mínimo 20) y el bingo el rest
 
 **Sota, caballo y rey.** De 2 a 4 jugadores. Se reparte toda la baraja boca abajo. La sala dice uno, dos, tres… por voz o por texto, a ritmo lento, normal o rápido, y se queda en esa palabra hasta que el jugador al que le toca destapa. Si coincide, todos ponen la mano: el último se lleva el montón. Si la pones cuando no toca, también te lo llevas. Gana quien se queda sin cartas.
 
-**El ahorcado.** De 2 a 4 jugadores. Una persona piensa una palabra, de 3 a 14 letras, y puede dar una pista. Los demás dicen una letra por turno. La E vale también para la É. La Ñ es otra letra. Si la letra está, sale en todos sus sitios. Si no está, se dibuja una parte del muñeco: cabeza, cuerpo, dos brazos y dos piernas. A los seis fallos queda colgado y gana quien pensó la palabra. Quien completa la palabra se lleva el bote. Se puede decir la palabra entera; si no es, cuenta como un fallo. En la siguiente palabra piensa otro jugador. Se ven las últimas 10 letras dichas.
+**El ahorcado.** De 2 a 6 jugadores. Una persona piensa una palabra, de 3 a 14 letras, y puede dar una pista. Los demás la adivinan a la vez, cada uno con sus propias letras y su propio muñeco: pueden decir letras cuando quieran, sin esperar turno. La E vale también para la É. La Ñ es otra letra. Si la letra está, sale en los sitios del tablero de quien la dijo; si no está, se dibuja una parte de su muñeco: cabeza, cuerpo, dos brazos y dos piernas. A los seis fallos su muñeco queda colgado y deja de adivinar esa ronda. El primero que completa la palabra se lleva el bote; si todos cuelgan su muñeco, se lo lleva quien pensó la palabra. También se puede decir la palabra entera; si no es, cuenta como un fallo. En la ronda siguiente piensa la siguiente persona por orden de entrada. Se ven las últimas 10 letras dichas en el tablero propio.
 
 **Crucigrama.** Solo, o en pareja. El tablero sale al empezar, con palabras de una lista amplia, casillas negras, números y pistas, como un crucigrama de periódico. Se toca una casilla y se escribe; al tocarla otra vez se cambia entre horizontal y vertical. Una palabra queda en verde solo cuando está entera y bien. En solitario no se apuesta y se puede comprobar: las letras que no valen se marcan en rojo, sin revelar la solución. En pareja cada uno resuelve el mismo crucigrama por su cuenta, sin ver las letras del otro, solo cuántas palabras lleva. Quien lo completa antes se lleva el bote.
 
